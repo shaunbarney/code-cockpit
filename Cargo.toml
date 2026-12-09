@@ -30,7 +30,7 @@ ureq = { version = "2", default-features = false, features = ["tls"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 dirs = "5"
 toml = "0.8"
-toml_edit = "0.22"
+toml_edit = "0.25"
 
 [profile.release]
 opt-level = 3
