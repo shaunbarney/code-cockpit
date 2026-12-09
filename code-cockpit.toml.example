@@ -48,6 +48,7 @@ output_per_min = 100000    # output tokens per minute (OTPM) — tightest API li
 repo_only           = false  # hide background agents that belong to other repos
 interactive         = true   # also list interactive `claude` sessions open in this repo
 codex               = true   # also list OpenAI Codex sessions (~/.codex/sessions)
+grok                = true   # also list Grok Build sessions (~/.grok/sessions)
 orphan_rows         = true   # add a "no agent" row for each worktree nothing is working on
 hide_finished_hours = 0      # drop done/failed/stopped agents after N hours (0 = never)
 

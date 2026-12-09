@@ -79,6 +79,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &mut App) {
             SettingItem::Codex => {
                 checkbox(cfg.agents.codex, "Codex sessions (alongside Claude Code)")
             }
+            SettingItem::Grok => checkbox(cfg.agents.grok, "Grok Build sessions (formerly Cursor)"),
             SettingItem::OrphanRows => {
                 checkbox(cfg.agents.orphan_rows, "Rows for worktrees with no agent")
             }

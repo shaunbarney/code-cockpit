@@ -152,6 +152,10 @@ pub fn apply(app: &mut App, action: SettingsAction) -> Outcome {
                     cfg.agents.codex = !cfg.agents.codex;
                     out.changed = true;
                 }
+                SettingItem::Grok if toggle => {
+                    cfg.agents.grok = !cfg.agents.grok;
+                    out.changed = true;
+                }
                 SettingItem::OrphanRows if toggle => {
                     cfg.agents.orphan_rows = !cfg.agents.orphan_rows;
                     out.changed = true;

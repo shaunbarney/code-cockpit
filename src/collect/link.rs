@@ -79,6 +79,72 @@ fn worktree_containing(wts: &[Worktree], path: &str) -> Option<usize> {
         .map(|(i, _)| i)
 }
 
+/// Which tool made a worktree, judged from where it lives: each tool creates
+/// its worktrees in its own place. Falls back to the tool of the earliest agent
+/// that worked there; empty when neither says (e.g. made by hand with `git`).
+fn created_in(path: &str, owners: &[&Job]) -> String {
+    let p = format!("{}/", norm_path(path));
+    let by_place = [
+        ("/.claude/worktrees/", "Claude Code"),
+        ("/.codex/worktrees/", "Codex"),
+        ("/.grok/worktrees/", "Grok Build"),
+        ("/.cursor/worktrees/", "Cursor"),
+    ];
+    if let Some((_, tool)) = by_place.iter().find(|(dir, _)| p.contains(dir)) {
+        return tool.to_string();
+    }
+    owners
+        .iter()
+        .filter(|j| j.kind != JobKind::Orphan)
+        .min_by_key(|j| j.created_at.unwrap_or(i64::MAX))
+        .map(|j| j.tool.label().to_string())
+        .unwrap_or_default()
+}
+
+/// How many of an agent's most recent touched paths are weighed.
+const TOUCH_WINDOW: usize = 40;
+
+/// Where an agent's recent tool calls say it is working.
+#[derive(Debug, PartialEq)]
+enum Touch {
+    /// One of this repo's worktrees (index into `wts`).
+    Worktree(usize),
+    /// The repo's main checkout.
+    Main,
+    /// A checkout outside this repo.
+    Elsewhere(String),
+}
+
+/// The place most of an agent's recent touched paths are in (ties go to the
+/// one touched last). `touched` holds checkout roots or plain paths.
+fn place_by_touch(wts: &[Worktree], root: &str, touched: &[String]) -> Option<Touch> {
+    let recent = &touched[touched.len().saturating_sub(TOUCH_WINDOW)..];
+    // (key, hits, last index)
+    let mut score: Vec<(String, usize, usize)> = Vec::new();
+    for (k, p) in recent.iter().enumerate() {
+        let key = match worktree_containing(wts, p) {
+            Some(i) => format!("w:{i}"),
+            None if within(p, root) => "main".to_string(),
+            None => format!("e:{p}"),
+        };
+        match score.iter_mut().find(|s| s.0 == key) {
+            Some(s) => {
+                s.1 += 1;
+                s.2 = k + 1;
+            }
+            None => score.push((key, 1, k + 1)),
+        }
+    }
+    let (key, _, _) = score.into_iter().max_by_key(|s| (s.1, s.2))?;
+    Some(if let Some(i) = key.strip_prefix("w:") {
+        Touch::Worktree(i.parse().ok()?)
+    } else if let Some(p) = key.strip_prefix("e:") {
+        Touch::Elsewhere(p.to_string())
+    } else {
+        Touch::Main
+    })
+}
+
 fn owns(j: &Job, w: &Worktree) -> bool {
     j.worktree_path.as_deref().map(norm_path) == Some(norm_path(&w.path))
 }
@@ -203,7 +269,17 @@ pub fn link(
                 .then(|| wts.iter().position(|w| encode_project_dir(&w.path) == dir))
                 .flatten()
         };
-        if let Some(i) = by_cwd.or_else(by_transcript) {
+        // Codex and Grok sessions stay rooted where they started, even when the
+        // agent made a worktree and works in it: go by the paths it touches.
+        let touch = place_by_touch(&wts, &cfg.root, &j.touched);
+        if let Some(Touch::Elsewhere(dir)) = &touch {
+            j.elsewhere = Some(dir.clone());
+        }
+        let by_touch = || match touch {
+            Some(Touch::Worktree(i)) => Some(i),
+            _ => None,
+        };
+        if let Some(i) = by_cwd.or_else(by_touch).or_else(by_transcript) {
             j.worktree_path = Some(wts[i].path.clone());
             j.worktree_branch = Some(wts[i].branch.clone());
             j.worktree_gone = false;
@@ -260,6 +336,7 @@ pub fn link(
             j.worktree_branch = Some(w.branch.clone());
         }
         let mut mine: Vec<&Job> = jobs.iter().filter(|j| owns(j, w)).collect();
+        w.created_in = created_in(&w.path, &mine);
         mine.sort_by_key(|j| rank_job(j));
         w.agents = mine
             .iter()
@@ -294,6 +371,13 @@ pub fn link(
     }
     for j in &mut jobs {
         j.place = match (&j.worktree_path, &j.worktree_branch) {
+            // Rooted here but working in another checkout: name that checkout.
+            (None, _) if j.elsewhere.is_some() => {
+                std::path::Path::new(j.elsewhere.as_deref().unwrap_or(""))
+                    .file_name()
+                    .map(|s| format!("↗ {}", s.to_string_lossy()))
+                    .unwrap_or_else(|| "—".to_string())
+            }
             (None, _) if in_repo(&j.cwd) || in_repo(&j.origin_cwd) => "main".to_string(),
             (None, _) => {
                 // Another repo's agent. Its transcript directory still names the
@@ -382,6 +466,95 @@ mod tests {
             root: "/r".into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn created_in_comes_from_where_the_worktree_lives_then_its_first_agent() {
+        use crate::collect::jobs::Tool;
+        let at = |path: &str| Worktree {
+            name: path.rsplit('/').next().unwrap().into(),
+            path: path.into(),
+            ..wt("x", "b")
+        };
+        let wts = vec![
+            at("/r/.claude/worktrees/claude-made"),
+            at("/h/.codex/worktrees/ed94/r"),
+            at("/h/.grok/worktrees/r/grok-made"),
+            at("/h/.cursor/worktrees/r/cursor-made"),
+            at("/r-elsewhere/by-hand"),
+            at("/r-elsewhere/codex-session"),
+        ];
+        // Two agents worked in the hand-made one; the first to start decides.
+        let mut later = job("Later", "working");
+        later.worktree_path = Some("/r-elsewhere/codex-session".into());
+        later.created_at = Some(NOW - 100);
+        let mut first = job("First", "done");
+        first.worktree_path = Some("/r-elsewhere/codex-session".into());
+        first.created_at = Some(NOW - 9_000);
+        first.tool = Tool::Codex;
+        let (_, wts) = link(vec![later, first], &[], wts, &cfg(), NOW);
+        let made = |name: &str| find(&wts, name).created_in.clone();
+        assert_eq!(made("claude-made"), "Claude Code");
+        assert_eq!(made("r"), "Codex");
+        assert_eq!(made("grok-made"), "Grok Build");
+        assert_eq!(made("cursor-made"), "Cursor");
+        assert_eq!(made("codex-session"), "Codex");
+        assert_eq!(made("by-hand"), "");
+    }
+
+    #[test]
+    fn agent_rooted_in_main_is_placed_by_the_paths_it_touches() {
+        let mut a = job("Supabase", "working");
+        a.live_cwd = Some("/r".into()); // the main checkout, not a worktree
+        a.touched = vec![
+            "/r/.claude/worktrees/beta/notes.md".into(), // a glance elsewhere
+            "/r/.claude/worktrees/alpha/src/lib.rs".into(),
+            "/r/.claude/worktrees/alpha/src/main.rs".into(),
+            "/tmp/scratch".into(),
+        ];
+        let mut idle = job("Reader", "idle");
+        idle.live_cwd = Some("/r".into());
+        idle.cwd = "/r".into();
+        idle.touched = vec!["/r/README.md".into()];
+        let (jobs, wts) = link(
+            vec![a, idle],
+            &[],
+            vec![wt("alpha", "a"), wt("beta", "b")],
+            &cfg(),
+            NOW,
+        );
+        let a = jobs.iter().find(|j| j.name == "Supabase").unwrap();
+        assert_eq!(a.place, "alpha");
+        assert_eq!(find(&wts, "alpha").agents[0].name, "Supabase");
+        assert!(find(&wts, "beta").agents.is_empty());
+        // Only touched the main checkout: stays on main.
+        assert_eq!(
+            jobs.iter().find(|j| j.name == "Reader").unwrap().place,
+            "main"
+        );
+    }
+
+    #[test]
+    fn recent_work_in_another_checkout_outvotes_older_worktree_hits() {
+        let mut a = job("RaspberryPI", "working");
+        a.live_cwd = Some("/r".into());
+        a.cwd = "/r".into();
+        a.touched = vec!["/r/.claude/worktrees/alpha".to_string(); 5];
+        a.touched.extend(vec!["/other/pi-fix".to_string(); 8]);
+        let (jobs, wts) = link(vec![a], &[], vec![wt("alpha", "a")], &cfg(), NOW);
+        assert_eq!(jobs[0].place, "↗ pi-fix");
+        assert!(jobs[0].worktree_path.is_none());
+        assert!(find(&wts, "alpha").agents.is_empty());
+        // Only the most recent TOUCH_WINDOW paths count.
+        let mut b = job("Mover", "working");
+        b.live_cwd = Some("/r".into());
+        b.touched = vec!["/other/old".to_string(); 100];
+        b.touched.extend(vec![
+            "/r/.claude/worktrees/alpha".to_string();
+            TOUCH_WINDOW / 2 + 1
+        ]);
+        let (jobs, _) = link(vec![b], &[], vec![wt("alpha", "a")], &cfg(), NOW);
+        assert_eq!(jobs[0].place, "alpha");
     }
 
     fn find<'a>(wts: &'a [Worktree], name: &str) -> &'a Worktree {

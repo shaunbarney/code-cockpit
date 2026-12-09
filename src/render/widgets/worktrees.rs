@@ -16,7 +16,7 @@ use crate::util::{ago, ellipsize};
 enum Tier {
     /// `● Worktree Stage Agent Active`
     Narrow,
-    /// Adds `Ahead Dirty`.
+    /// Adds `Created in` (which tool made it) and `Ahead Dirty`.
     Small,
     /// Adds `Committed Uncommitted`.
     Mid,
@@ -26,9 +26,9 @@ enum Tier {
 
 fn tier(inner_w: u16) -> Tier {
     match inner_w {
-        134.. => Tier::Wide,
-        100..=133 => Tier::Mid,
-        76..=99 => Tier::Small,
+        147.. => Tier::Wide,
+        113..=146 => Tier::Mid,
+        89..=112 => Tier::Small,
         _ => Tier::Narrow,
     }
 }
@@ -142,6 +142,7 @@ pub fn render(
     const NUM: u16 = 5;
     const CHURN: u16 = 11;
     const WHEN: u16 = 8;
+    const CREATED: u16 = 11;
     // One flexible column soaks up the slack: the branch when there's room to
     // show it, otherwise the worktree name.
     let mut widths = vec![Constraint::Length(DOT)];
@@ -157,6 +158,9 @@ pub fn render(
     }
     col(Constraint::Length(STAGE), "Stage");
     col(Constraint::Length(agent_w), "Agent");
+    if t >= Tier::Small {
+        col(Constraint::Length(CREATED), "Created in");
+    }
     if t == Tier::Wide {
         col(Constraint::Fill(1), "Branch");
     }
@@ -221,6 +225,20 @@ pub fn render(
                     agent_style,
                 )),
             ];
+            if t >= Tier::Small {
+                cells.push(Cell::from(if r.created_in.is_empty() {
+                    Span::styled("—", theme.dim_style())
+                } else {
+                    Span::styled(
+                        r.created_in.clone(),
+                        if dead {
+                            theme.dim_style()
+                        } else {
+                            Style::new()
+                        },
+                    )
+                }));
+            }
             if t == Tier::Wide {
                 cells.push(Cell::from(Span::styled(
                     ellipsize(&r.branch, branch_w),
@@ -327,11 +345,31 @@ mod tests {
         let rows = [wt("x", Stage::Parked, &[])];
         let mid = draw(&rows, 130, 1_000);
         assert!(mid.contains("Committed") && !mid.contains("Branch"));
-        let small = draw(&rows, 84, 1_000);
+        let small = draw(&rows, 100, 1_000);
         assert!(small.contains("Ahead") && !small.contains("Committed"));
         for s in [&mid, &small] {
             assert!(s.contains("parked") && s.contains("10m ago"));
+            assert!(s.contains("Created in"));
         }
+        let narrow = draw(&rows, 80, 1_000);
+        assert!(!narrow.contains("Created in") && narrow.contains("parked"));
+    }
+
+    #[test]
+    fn created_in_names_the_tool_that_made_each_worktree() {
+        let mut claude = wt("claude-wt", Stage::Working, &[("A", AgentStage::Working)]);
+        claude.created_in = "Claude Code".into();
+        let mut codex = wt("codex-wt", Stage::Working, &[("B", AgentStage::Working)]);
+        codex.created_in = "Codex".into();
+        let mut grok = wt("grok-wt", Stage::Review, &[("C", AgentStage::Idle)]);
+        grok.created_in = "Grok Build".into();
+        let by_hand = wt("manual", Stage::Parked, &[]);
+        let s = draw(&[claude, codex, grok, by_hand], 160, 1_000);
+        let row = |name: &str| s.lines().find(|l| l.contains(name)).unwrap().to_string();
+        assert!(row("claude-wt").contains("Claude Code"));
+        assert!(row("codex-wt").contains("Codex"));
+        assert!(row("grok-wt").contains("Grok Build"));
+        assert!(row("manual").contains('—'));
     }
 
     #[test]

@@ -5,6 +5,7 @@ pub mod codex;
 pub mod docker;
 pub mod git;
 pub mod git_detail;
+pub mod grok;
 pub mod jobs;
 pub mod link;
 pub mod loc;

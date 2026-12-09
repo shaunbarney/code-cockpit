@@ -83,6 +83,9 @@ pub struct Worktree {
     // ── derived by `collect::link` from the agents list ──────────────────────
     /// Agents working in this worktree, most relevant first.
     pub agents: Vec<AgentRef>,
+    /// Which tool made this worktree (`Claude Code`, `Codex`, `Grok Build`,
+    /// `Cursor`), or empty when it can't be told. Set by `collect::link`.
+    pub created_in: String,
     pub stage: Stage,
     /// Most recent sign of life: commit, uncommitted edit, or agent update.
     pub last_active: Option<i64>,

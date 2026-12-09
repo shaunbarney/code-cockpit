@@ -115,6 +115,9 @@ fn draw_content(f: &mut Frame, app: &mut App) {
                         (crate::collect::jobs::Tool::Codex, Some(rollout)) => {
                             crate::collect::codex::read_timeline(rollout, 200)
                         }
+                        (crate::collect::jobs::Tool::Grok, Some(updates)) => {
+                            crate::collect::grok::read_timeline(updates, 200)
+                        }
                         _ => crate::collect::jobs::read_timeline(&job.id, 200),
                     };
                     crate::render::detail::job::render(

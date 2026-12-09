@@ -67,6 +67,8 @@ pub struct Summary {
     /// How the last finished turn ended: its final message, or `interrupted`.
     pub outcome: String,
     pub tokens: u64,
+    /// Paths its recent tool calls referred to, oldest first.
+    pub touched: Vec<String>,
 }
 
 /// First non-empty line of `text`, bounded so a huge message can't bloat a row.
@@ -114,6 +116,10 @@ fn worth_parsing(line: &str) -> bool {
         || line.contains("\"turn_context\"")
         || line.contains("\"session_meta\"")
         || (line.contains("\"response_item\"") && line.contains("\"role\":\"assistant\""))
+        // Tool calls, for the paths they touch (not their `_output`s, which are
+        // large and quote paths the agent merely saw).
+        || line.contains("\"custom_tool_call\"")
+        || line.contains("\"function_call\"")
 }
 
 fn event_of(v: &Value) -> Option<Event> {
@@ -166,6 +172,12 @@ pub fn fold(s: &mut Summary, line: &str) {
             s.subagent = str_at(p, "thread_source") == "subagent"
                 || p.get("source")
                     .is_some_and(|src| src.get("subagent").is_some());
+        }
+        ("response_item", "custom_tool_call" | "function_call") => {
+            let args = [str_at(p, "input"), str_at(p, "arguments")].concat();
+            s.touched.extend(crate::util::paths_in(&args, &s.cwd));
+            let excess = s.touched.len().saturating_sub(60);
+            s.touched.drain(..excess);
         }
         ("turn_context", _) => {
             set(&mut s.model, str_at(p, "model"));
@@ -298,6 +310,7 @@ pub fn to_job(
         session_id: s.id.clone(),
         transcript: Some(path.to_string_lossy().into_owned()),
         tool: Tool::Codex,
+        touched: s.touched.clone(),
         ..Default::default()
     }
 }
@@ -451,14 +464,16 @@ pub fn gather_in(home: &Path, live: Option<&HashSet<PathBuf>>, now: i64) -> Vec<
         if s.id.is_empty() || s.subagent || (s.turns == 0 && s.first_user.is_empty()) {
             continue;
         }
-        out.push(to_job(
+        let mut job = to_job(
             &s,
             path,
             mtime,
             is_live,
             names.get(&s.id).map(String::as_str),
             now,
-        ));
+        );
+        job.touched = crate::util::checkouts_of(&job.touched);
+        out.push(job);
     }
     // Forget sessions that have gone (archived, deleted, aged out).
     if let Ok(mut cache) = scans().lock() {
@@ -580,6 +595,27 @@ mod tests {
         assert_eq!(s.last_agent, "Reading the plans and commits.");
         assert_eq!(s.tokens, 433_299);
         assert!(s.created_at.is_some());
+    }
+
+    #[test]
+    fn tool_calls_record_the_paths_they_touch() {
+        let call = r#"{"type":"response_item","payload":{"type":"custom_tool_call","name":"exec","input":"tools.exec_command({cmd:\"cd /h/.codex/worktrees/ed94/r && cargo test\", workdir:\"/h/.codex/worktrees/ed94/r\"})"}}"#;
+        let out = r#"{"type":"response_item","payload":{"type":"custom_tool_call_output","output":"/elsewhere/seen.rs"}}"#;
+        let fc = r#"{"type":"response_item","payload":{"type":"function_call","name":"shell","arguments":"{\"command\":[\"cat\",\"/r/README.md\"]}"}}"#;
+        let s = summary(&[
+            META.to_string(),
+            call.to_string(),
+            out.to_string(),
+            fc.to_string(),
+        ]);
+        assert_eq!(
+            s.touched,
+            vec![
+                "/h/.codex/worktrees/ed94/r",
+                "/h/.codex/worktrees/ed94/r",
+                "/r/README.md"
+            ]
+        );
     }
 
     #[test]

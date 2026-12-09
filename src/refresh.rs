@@ -17,12 +17,15 @@ use crate::widget::WidgetKind;
 /// the settings panel) and the refresh threads (which read it each tick).
 pub type SharedCfg = Arc<Mutex<Config>>;
 
-/// Every agent on disk: Claude Code's background jobs, plus Codex sessions
-/// when enabled. (Interactive Claude sessions are added by `link`.)
+/// Every agent on disk: Claude Code's background jobs, plus Codex and Grok
+/// Build sessions when enabled. (Interactive Claude sessions are added by `link`.)
 fn gather_agents(cfg: &Config) -> Vec<jobs::Job> {
     let mut all = jobs::gather_jobs();
     if cfg.agents.codex {
         all.extend(crate::collect::codex::gather_codex());
+    }
+    if cfg.agents.grok {
+        all.extend(crate::collect::grok::gather_grok());
     }
     all
 }

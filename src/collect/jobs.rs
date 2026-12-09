@@ -24,13 +24,17 @@ pub enum Tool {
     Claude,
     /// OpenAI Codex CLI (see `collect::codex`).
     Codex,
+    /// xAI Grok Build, which absorbed Cursor's agent (see `collect::grok`).
+    Grok,
 }
 
 impl Tool {
+    /// Display name, as in the Worktrees "Created in" column.
     pub fn label(self) -> &'static str {
         match self {
-            Tool::Claude => "claude",
-            Tool::Codex => "codex",
+            Tool::Claude => "Claude Code",
+            Tool::Codex => "Codex",
+            Tool::Grok => "Grok Build",
         }
     }
 }
@@ -118,8 +122,15 @@ pub struct Job {
     pub model: String,
     /// Reasoning effort, where the tool records one (Codex: `xhigh`).
     pub effort: String,
-    /// Claude Code or Codex.
+    /// Claude Code, Codex or Grok Build.
     pub tool: Tool,
+    /// Paths the agent's recent tool calls touched, oldest first (Codex and
+    /// Grok). Places an agent whose session stays rooted in the main checkout
+    /// but works in a worktree it `cd`s into. See `collect::link`.
+    pub touched: Vec<String>,
+    /// Set by `collect::link` when the touched paths say the agent is working in
+    /// a checkout outside this repo (another repo, or another repo's worktree).
+    pub elsewhere: Option<String>,
     pub session_id: String,
     /// Full path of the session transcript (`linkScanPath`).
     pub transcript: Option<String>,

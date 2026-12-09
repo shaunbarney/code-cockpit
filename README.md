@@ -5,7 +5,7 @@
 <h1 align="center">code-cockpit</h1>
 
 <p align="center">
-  A live, read-only terminal dashboard for your coding agents — <strong>Claude Code</strong> and <strong>OpenAI Codex</strong> side by side —
+  A live, read-only terminal dashboard for your coding agents — <strong>Claude Code</strong>, <strong>OpenAI Codex</strong> and <strong>Grok Build</strong> side by side —
   and the dev environment they work in: git worktrees, which agent is on each and what stage it's at, token/USD cost, rate-limit proximity, Docker, dev endpoints, code stats, and tool &amp; skill usage in one responsive TUI.
 </p>
 
@@ -18,7 +18,7 @@
 
 ---
 
-`code-cockpit` is a single, fast Rust TUI that answers "what's going on?" when you have many coding agents working at once: which worktrees are live, which agent — Claude Code or Codex — is on each, what model it's using, what it's doing, and whether it's waiting on you. It reads only local files (`~/.claude/…`, `~/.codex/…` and files in your repo) and standard CLIs (`git`, `docker`, `lsof`, `claude`) — no network required for the core, no daemon, no telemetry.
+`code-cockpit` is a single, fast Rust TUI that answers "what's going on?" when you have many coding agents working at once: which worktrees are live, which agent — Claude Code, Codex or Grok Build — is on each, which tool created each worktree, what model it's using, what it's doing, and whether it's waiting on you. It reads only local files (`~/.claude/…`, `~/.codex/…`, `~/.grok/…` and files in your repo) and standard CLIs (`git`, `docker`, `lsof`, `claude`) — no network required for the core, no daemon, no telemetry.
 
 > **Formerly `claude-cockpit`.** It was renamed once it stopped being Claude-only. Existing `claude-cockpit.toml` / `~/.config/claude-cockpit/config.toml` files are still read, as fallbacks after the new `code-cockpit` names.
 
@@ -28,8 +28,8 @@ The layout reflows to your terminal: a multi-column grid on a wide screen, a sin
 
 | Widget | What it shows |
 |--------|---------------|
-| **Worktrees** | Every git worktree with the **stage** it's at — `needs you` · `working` · `review` · `parked` · `stale` · `merged` · `empty` — the **agent** on it, its branch, ahead/dirty counts and churn, and when anything last happened there (commit, uncommitted edit, or agent heartbeat). Sorted so what needs you is on top and dead worktrees sink to the bottom. Drill in for the owning agent, changed files, an in-app diff, recent commits, and a merge-readiness verdict. |
-| **Jobs** | Every coding agent in one list — Claude Code background agents and interactive sessions, and OpenAI Codex sessions — with its stage, the **model** it's on (`opus 5.5`, `gpt-6-astra`, …), the worktree it's in, what it's doing right now (or what it **needs from you**), its PRs, when it started and when it was last active. Agents that need you sort first. Drill in for the agent's event timeline (Claude's `timeline.jsonl`, or the Codex conversation). |
+| **Worktrees** | Every git worktree with the **stage** it's at — `needs you` · `working` · `review` · `parked` · `stale` · `merged` · `empty` — the **agent** on it, which tool it was **created in** (Claude Code, Codex, Grok Build, Cursor), its branch, ahead/dirty counts and churn, and when anything last happened there (commit, uncommitted edit, or agent heartbeat). Sorted so what needs you is on top and dead worktrees sink to the bottom. Drill in for the owning agent, changed files, an in-app diff, recent commits, and a merge-readiness verdict. |
+| **Jobs** | Every coding agent in one list — Claude Code background agents and interactive sessions, OpenAI Codex sessions, and Grok Build sessions — with its stage, the **model** it's on (`opus 5.5`, `gpt-6-astra`, `grok-4.7`, …), the worktree it's in, what it's doing right now (or what it **needs from you**), its PRs, when it started and when it was last active. Agents that need you sort first. Drill in for the agent's event timeline (Claude's `timeline.jsonl`, or the Codex / Grok conversation). |
 | **Cost** | Total / today / per-model token totals and **USD cost** from your transcripts (deduped by `message.id`), with a braille spend-trend and cache-hit %. Drill in for a per-day and per-model breakdown. |
 | **Rate** | Rate-limit proximity: a rolling **5-hour prompt** gauge (the unit the Claude Code subscription limit actually uses) vs your plan cap, an **OTPM** output-tokens-per-minute burn gauge, a reset countdown, and a token-rate sparkline. Set `plan` in config for a true %; otherwise it auto-scales to your busiest observed window. |
 | **Code** | Total lines by language (code + comments + blanks, à la `wc -l`; via `tokei`), counted over **git-tracked files only** (`git ls-files`) — so gitignored paths, build output, and sibling worktrees don't inflate it. Per-language icons, colours, and a size bar. |
@@ -52,7 +52,7 @@ The Worktrees widget answers "is anything still happening here, or is this dead?
 | `merged` | Nothing uncommitted, and everything on the branch is already in `origin/main` (or `main`). This catches squash- and rebase-merges, whose commits still count as "ahead". Safe to remove. |
 | `empty` | No commits and no changes. |
 
-An agent is matched to its worktree by, in order: the worktree it recorded, the directory its live process is in (for Codex, the directory of its latest turn), the directory its transcript was written from, and finally an unambiguous name match.
+An agent is matched to its worktree by, in order: the worktree it recorded, the directory its live process is in (for Codex, the directory of its latest turn), the worktree most of its recent file reads, edits and `cd`s land in (Codex and Grok sessions stay rooted where they started even after the agent creates a worktree and works there), the directory its transcript was written from, and finally an unambiguous name match. An agent whose recent work is in a checkout outside this repo shows that checkout as `↗ <folder>`.
 
 ### Supported agents
 
@@ -61,8 +61,11 @@ An agent is matched to its worktree by, in order: the worktree it recorded, the 
 | **Claude Code** — background (`claude --bg`) | `~/.claude/jobs/*/state.json`, live status from `claude agents --json` | needs you · working · done · failed · stopped |
 | **Claude Code** — interactive | `claude agents --json` (sessions inside this repo) | needs you · working · idle |
 | **OpenAI Codex CLI** | `~/.codex/sessions/**/rollout-*.jsonl` (or `$CODEX_HOME`), thread names from `session_index.jsonl`, open sessions via `lsof` | working · idle (open, between turns) · done · stopped (killed mid-turn) |
+| **Grok Build** (xAI; Cursor's agent since the Nov 2026 rename: the `grok` / `agent` CLI) | `~/.grok/sessions/<cwd>/<id>/` (or `$GROK_HOME`): `summary.json` for title, model and last-turn summary, `events.jsonl` for turns and permission prompts, `updates.jsonl` for what it's doing; open sessions from `active_sessions.json` | needs you (unanswered permission) · working · idle · done · failed · stopped |
 
-Codex sessions are listed while open, and for 7 days after their last activity. Codex sub-agent threads are folded into the session that spawned them. Turn Codex off with `codex = false` under `[agents]`, or from the settings panel.
+Codex and Grok sessions are listed while open, and for 7 days after their last activity. Their sub-agent threads are folded into the session that spawned them, and Grok tabs that were opened but never used are skipped. Turn either off with `codex = false` / `grok = false` under `[agents]`, or from the settings panel.
+
+The Worktrees **Created in** column comes from where each tool puts its worktrees (`.claude/worktrees/`, `~/.codex/worktrees/`, `~/.grok/worktrees/`, `~/.cursor/worktrees/`) or, for a worktree somewhere else, the tool of the first agent that worked in it. `—` means it was made by hand.
 
 ## Install
 
@@ -120,7 +123,7 @@ The mouse works too — click a widget to focus it, click a row to select it, an
 Press `s` to open the settings panel. Every change applies immediately and is saved to your config file (the one that was loaded, else `~/.config/code-cockpit/config.toml`), leaving the rest of the file — comments included — untouched.
 
 - **Widgets** — `space` shows or hides a widget; `J` / `K` move it down / up. The order is the on-screen order and the `Tab` order. One or two widgets stack full-width; three or four form a 2-wide grid. Hidden widgets cost nothing: their collectors don't run (no `docker`, `tokei`, port probes, or transcript scans for widgets you've switched off).
-- **Agents** — limit Jobs to this repo's agents, include or drop interactive Claude sessions and Codex sessions, add a `no agent` row for each unowned worktree, and auto-hide finished agents after a while.
+- **Agents** — limit Jobs to this repo's agents, include or drop interactive Claude sessions, Codex sessions and Grok sessions, add a `no agent` row for each unowned worktree, and auto-hide finished agents after a while.
 - **Worktrees** — how many days of silence make unattended work `stale`.
 
 A focused "which agent is on which worktree" dashboard is just:
@@ -148,6 +151,7 @@ widgets = ["jobs", "worktrees"]
 repo_only           = false  # hide background agents that belong to other repos
 interactive         = true   # also list interactive Claude sessions open in this repo
 codex               = true   # also list OpenAI Codex sessions
+grok                = true   # also list Grok Build sessions
 orphan_rows         = true   # add a "no agent" Jobs row for each unowned worktree
 hide_finished_hours = 0      # drop finished agents after N hours (0 = never)
 
@@ -186,7 +190,7 @@ See [`code-cockpit.toml.example`](code-cockpit.toml.example).
 
 Everything is read locally and best-effort — a missing tool or file just yields an empty widget, never a crash:
 
-- **Jobs** — `~/.claude/jobs/*/state.json`, `~/.claude/jobs/*/timeline.jsonl`, plus `claude agents --json` (the CLI's documented session listing) for live process status and interactive sessions; each agent's model comes from the newest assistant message in its session transcript (`~/.claude/projects/…/<session>.jsonl`, tail only). Codex sessions come from their rollout files in `~/.codex/sessions` (read incrementally — only new bytes after the first pass), with `lsof -c codex` telling open sessions from closed ones
+- **Jobs** — `~/.claude/jobs/*/state.json`, `~/.claude/jobs/*/timeline.jsonl`, plus `claude agents --json` (the CLI's documented session listing) for live process status and interactive sessions; each agent's model comes from the newest assistant message in its session transcript (`~/.claude/projects/…/<session>.jsonl`, tail only). Codex sessions come from their rollout files in `~/.codex/sessions` (read incrementally — only new bytes after the first pass), with `lsof -c codex` telling open sessions from closed ones. Grok Build sessions come from `~/.grok/sessions` and `~/.grok/active_sessions.json`
 - **Cost** — `~/.claude/projects/**/*.jsonl` (incrementally scanned, cached by mtime). Prices are a vendored Claude table, refreshed from [LiteLLM](https://github.com/BerriAI/litellm) when online and cached to `~/.claude/.cockpit-prices.json`.
 - **Rate** — output-token usage from those same transcripts (OTPM) + prompt timestamps from `~/.claude/history.jsonl` (the rolling 5-hour prompt window)
 - **Code** — [`tokei`](https://github.com/XAMPPRocky/tokei) over `git ls-files` (git-tracked files only)

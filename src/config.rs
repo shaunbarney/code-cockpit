@@ -49,6 +49,8 @@ pub struct AgentsCfg {
     pub interactive: bool,
     /// Also list OpenAI Codex CLI sessions (`~/.codex/sessions`).
     pub codex: bool,
+    /// Also list Grok Build sessions (`~/.grok/sessions`).
+    pub grok: bool,
     /// Add a "no agent" row for every worktree nothing is working on.
     pub orphan_rows: bool,
     /// Drop done/failed/stopped agents this many hours after they finished
@@ -62,6 +64,7 @@ impl Default for AgentsCfg {
             repo_only: false,
             interactive: true,
             codex: true,
+            grok: true,
             orphan_rows: true,
             hide_finished_hours: 0,
         }
@@ -245,6 +248,7 @@ pub fn apply_settings(existing: &str, cfg: &Config) -> Result<String, String> {
     doc["agents"]["repo_only"] = value(cfg.agents.repo_only);
     doc["agents"]["interactive"] = value(cfg.agents.interactive);
     doc["agents"]["codex"] = value(cfg.agents.codex);
+    doc["agents"]["grok"] = value(cfg.agents.grok);
     doc["agents"]["orphan_rows"] = value(cfg.agents.orphan_rows);
     doc["agents"]["hide_finished_hours"] = value(cfg.agents.hide_finished_hours as i64);
     doc["worktrees"]["stale_days"] = value(cfg.worktrees.stale_days as i64);
@@ -324,7 +328,7 @@ mod tests {
     fn agent_and_worktree_knobs_parse_with_defaults() {
         let d = parse("");
         assert!(d.agents.interactive && d.agents.orphan_rows && !d.agents.repo_only);
-        assert!(d.agents.codex);
+        assert!(d.agents.codex && d.agents.grok);
         assert_eq!(d.agents.hide_finished_hours, 0);
         assert_eq!(d.worktrees.stale_days, 3);
         let c = parse("[agents]\nrepo_only = true\n[worktrees]\nstale_days = 7");

@@ -53,6 +53,7 @@ fn render_header(f: &mut Frame, area: ratatui::layout::Rect, job: &Job, theme: &
     let stage = job.stage();
     let kind = match (job.tool, job.kind) {
         (Tool::Codex, _) => "Codex session",
+        (Tool::Grok, _) => "Grok Build session",
         (_, JobKind::Background) => "background agent",
         (_, JobKind::Interactive) => "interactive session",
         (_, JobKind::Orphan) => "worktree with no agent",
