@@ -1,16 +1,16 @@
-use claude_cockpit::{collect, event, render};
+use code_cockpit::{collect, event, render};
 
 use clap::Parser;
 use render::Mode;
 
-/// claude-cockpit — a live, read-only terminal dashboard for Claude Code and your dev environment.
+/// code-cockpit — a live, read-only terminal dashboard for coding agents (Claude Code, Codex) and your dev environment.
 ///
 /// Run with no arguments to launch the interactive cockpit. The one-shot flags
 /// (`--worktrees`, `--code`, `--watch`) print a static table instead, handy for scripts.
 #[derive(Parser)]
 #[command(
-    name = "claude-cockpit",
-    about = "A read-only terminal dashboard for Claude Code — agents, cost, rate-limit headroom, worktrees, Docker, and tool usage",
+    name = "code-cockpit",
+    about = "A read-only terminal dashboard for coding agents (Claude Code, Codex) — agents, worktrees, cost, rate-limit headroom, Docker, and tool usage",
     version
 )]
 struct Cli {
@@ -39,7 +39,7 @@ fn main() {
     let wants_oneshot = cli.worktrees || cli.code || cli.watch;
     if cli.tui || !wants_oneshot {
         if let Err(e) = event::run(&root) {
-            eprintln!("claude-cockpit: error: {e}");
+            eprintln!("code-cockpit: error: {e}");
             std::process::exit(1);
         }
         return;

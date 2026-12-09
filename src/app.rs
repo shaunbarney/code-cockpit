@@ -22,6 +22,11 @@ pub struct DashboardData {
     pub endpoints: Vec<crate::collect::ports::Endpoint>,
     pub tools: Vec<crate::collect::tools::ToolStat>,
     pub skills: Vec<crate::collect::skills::Skill>,
+    /// Live sessions from `claude agents --json` (input to the agent/worktree
+    /// join, not rendered directly).
+    pub live: Vec<crate::collect::agents::LiveSession>,
+    /// Bumped whenever freshly gathered git data replaces `worktrees`.
+    pub wt_gen: u64,
     /// Monotonic revision, bumped by every `publish_*`. The render loop redraws
     /// only when this changes (or on input), so an idle dashboard costs no CPU.
     pub rev: u64,
@@ -67,8 +72,65 @@ pub struct WidgetUiState {
     pub sort_desc: bool,
 }
 
+/// One row of the settings panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingItem {
+    /// Show/hide (and reorder) the widget at this position in `SettingsUi::widgets`.
+    Widget(usize),
+    RepoOnly,
+    Interactive,
+    Codex,
+    OrphanRows,
+    HideFinished,
+    StaleDays,
+}
+
+/// State of the open settings panel.
+pub struct SettingsUi {
+    /// Every widget with its on/off flag, in display order.
+    pub widgets: Vec<(WidgetKind, bool)>,
+    /// Index into [`SettingsUi::items`].
+    pub cursor: usize,
+    /// Outcome of the last save, shown at the bottom of the panel.
+    pub status: String,
+    /// Screen row -> item index, rebuilt each draw for mouse clicks.
+    pub hit: Vec<(u16, usize)>,
+    /// Columns the panel's rows span, for mouse hit-testing.
+    pub hit_x: (u16, u16),
+}
+
+impl SettingsUi {
+    pub fn items(&self) -> Vec<SettingItem> {
+        let mut v: Vec<SettingItem> = (0..self.widgets.len()).map(SettingItem::Widget).collect();
+        v.extend([
+            SettingItem::RepoOnly,
+            SettingItem::Interactive,
+            SettingItem::Codex,
+            SettingItem::OrphanRows,
+            SettingItem::HideFinished,
+            SettingItem::StaleDays,
+        ]);
+        v
+    }
+    /// The item drawn at screen cell `(x, y)` in the last frame, if any.
+    pub fn item_at(&self, x: u16, y: u16) -> Option<usize> {
+        if !(self.hit_x.0..self.hit_x.1).contains(&x) {
+            return None;
+        }
+        self.hit.iter().find(|(row, _)| *row == y).map(|(_, i)| *i)
+    }
+}
+
 pub struct App {
     pub data: Arc<Mutex<DashboardData>>,
+    /// Live config, shared with the refresh threads.
+    pub cfg: Arc<Mutex<crate::config::Config>>,
+    /// Where the settings panel saves (`None` = don't persist, e.g. in tests).
+    pub cfg_path: Option<std::path::PathBuf>,
+    /// The widgets to show, in order (mirrors `cfg`; the size band may trim it).
+    pub visible: Vec<WidgetKind>,
+    /// The settings panel, when open.
+    pub settings: Option<SettingsUi>,
     pub view: View,
     pub focus: WidgetKind,
     pub ui: HashMap<WidgetKind, WidgetUiState>,
@@ -84,11 +146,25 @@ pub struct App {
 }
 
 impl App {
+    /// Default config, nothing persisted (used by tests).
     pub fn new(theme: Theme) -> Self {
+        App::with_config(theme, crate::config::Config::default(), None)
+    }
+
+    pub fn with_config(
+        theme: Theme,
+        cfg: crate::config::Config,
+        cfg_path: Option<std::path::PathBuf>,
+    ) -> Self {
+        let visible = cfg.enabled_widgets();
         App {
             data: Arc::new(Mutex::new(DashboardData::default())),
+            cfg: Arc::new(Mutex::new(cfg)),
+            cfg_path,
+            settings: None,
             view: View::Dashboard,
-            focus: WidgetKind::Worktrees,
+            focus: visible.first().copied().unwrap_or(WidgetKind::Worktrees),
+            visible,
             ui: HashMap::new(),
             rects: FrameRects::default(),
             theme,
@@ -101,11 +177,41 @@ impl App {
             container_logs: Vec::new(),
         }
     }
+    /// The widgets focus can land on: what the last frame actually drew, or
+    /// the configured set before the first draw.
+    fn focusable(&self) -> Vec<WidgetKind> {
+        if self.rects.widgets.is_empty() {
+            self.visible.clone()
+        } else {
+            self.rects.widgets.iter().map(|(k, _)| *k).collect()
+        }
+    }
     pub fn focus_next(&mut self) {
-        self.focus = self.focus.next();
+        self.focus = WidgetKind::step(&self.focusable(), self.focus, true);
     }
     pub fn focus_prev(&mut self) {
-        self.focus = self.focus.prev();
+        self.focus = WidgetKind::step(&self.focusable(), self.focus, false);
+    }
+    /// Open the settings panel on a snapshot of the current widget order.
+    pub fn open_settings(&mut self) {
+        let widgets = self.cfg.lock().unwrap().widget_order();
+        self.settings = Some(SettingsUi {
+            widgets,
+            cursor: 0,
+            status: String::new(),
+            hit: Vec::new(),
+            hit_x: (0, 0),
+        });
+    }
+    /// Re-derive `visible` from the config and keep focus/view on a shown widget.
+    pub fn sync_visible(&mut self) {
+        self.visible = self.cfg.lock().unwrap().enabled_widgets();
+        if !self.visible.contains(&self.focus) {
+            self.focus = self.visible[0];
+        }
+        if matches!(self.view, View::Expanded(k) if !self.visible.contains(&k)) {
+            self.view = View::Dashboard;
+        }
     }
     pub fn expand_focused(&mut self) {
         self.view = View::Expanded(self.focus);
@@ -144,6 +250,29 @@ mod tests {
         app.expand_focused();
         assert!(matches!(app.view, View::Expanded(_)));
         app.back();
+        assert!(matches!(app.view, View::Dashboard));
+    }
+    #[test]
+    fn focus_cycles_only_configured_widgets() {
+        let cfg = crate::config::parse(r#"widgets = ["jobs", "worktrees"]"#);
+        let mut app = App::with_config(Theme::default(), cfg, None);
+        assert_eq!(app.focus, WidgetKind::Jobs); // first configured widget
+        app.focus_next();
+        assert_eq!(app.focus, WidgetKind::Worktrees);
+        app.focus_next();
+        assert_eq!(app.focus, WidgetKind::Jobs);
+        app.focus_prev();
+        assert_eq!(app.focus, WidgetKind::Worktrees);
+    }
+    #[test]
+    fn sync_visible_rescues_focus_and_expanded_view() {
+        let mut app = App::new(Theme::default());
+        app.focus = WidgetKind::Docker;
+        app.view = View::Expanded(WidgetKind::Docker);
+        app.cfg.lock().unwrap().widgets = Some(vec!["jobs".into()]);
+        app.sync_visible();
+        assert_eq!(app.visible, vec![WidgetKind::Jobs]);
+        assert_eq!(app.focus, WidgetKind::Jobs);
         assert!(matches!(app.view, View::Dashboard));
     }
     #[test]

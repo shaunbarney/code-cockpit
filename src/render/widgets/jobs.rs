@@ -1,37 +1,83 @@
-//! Jobs widget: renders a stateful ratatui Table of Claude Code background jobs.
+//! Jobs widget: every Claude Code agent, what stage it's at, where it's working
+//! and since when.
 
 use ratatui::layout::{Constraint, Rect};
 use ratatui::style::{Modifier, Style};
-use ratatui::text::Span;
-use ratatui::widgets::{Block, Borders, Cell, Row, Table, TableState};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, Borders, Cell, Paragraph, Row, Table, TableState};
 use ratatui::Frame;
 
-use crate::collect::jobs::Job;
-use crate::layout::Band;
+use crate::collect::jobs::{AgentStage, Job, JobKind};
 use crate::theme::Theme;
-use crate::util::{human_duration, worktree_label};
+use crate::util::{ago, ellipsize, model_label};
 
-/// Truncate `s` to at most `max` chars, appending `…` if it was cut.
-fn truncate(s: &str, max: usize) -> String {
-    if s.chars().count() <= max {
-        return s.to_string();
-    }
-    let cut: String = s.chars().take(max.saturating_sub(1)).collect();
-    format!("{cut}…")
+/// Column set, chosen from the widget's inner width.
+#[derive(Clone, Copy, PartialEq)]
+enum Tier {
+    /// `● Agent Stage Model Worktree Doing PR Started Active`
+    Wide,
+    /// Drops `PR`.
+    Mid,
+    /// `● Agent Stage Model Worktree Active`
+    Narrow,
+    /// Drops `Model` too.
+    Tiny,
 }
 
-/// Render the Jobs table into `area`.
-///
-/// Columns (wide/medium): `● | Name | State | Tasks | Worktree | Age`
-/// Compact band: drops `Tasks` and truncates Worktree column.
-#[allow(clippy::too_many_arguments)]
+fn tier(inner_w: u16) -> Tier {
+    match inner_w {
+        124.. => Tier::Wide,
+        104..=123 => Tier::Mid,
+        66..=103 => Tier::Narrow,
+        _ => Tier::Tiny,
+    }
+}
+
+/// `" Jobs · 1 needs you · 4 working · 5 done "` — the at-a-glance count.
+fn title(jobs: &[Job], theme: &Theme) -> Line<'static> {
+    let mut spans = vec![Span::raw(" Jobs ")];
+    let stages = [
+        AgentStage::NeedsYou,
+        AgentStage::Working,
+        AgentStage::Idle,
+        AgentStage::Failed,
+        AgentStage::Done,
+        AgentStage::Stopped,
+    ];
+    for stage in stages {
+        let n = jobs.iter().filter(|j| j.stage() == stage).count();
+        if n > 0 {
+            let label = if stage == AgentStage::NeedsYou && n > 1 {
+                "need you"
+            } else {
+                stage.label()
+            };
+            spans.push(Span::styled("· ", theme.dim_style()));
+            spans.push(Span::styled(
+                format!("{n} {label} "),
+                Style::new().fg(theme.agent(stage)),
+            ));
+        }
+    }
+    Line::from(spans)
+}
+
+/// `#43` / `#43 +1` — the newest PR, plus how many more.
+fn pr_text(prs: &[String]) -> String {
+    match prs {
+        [] => String::new(),
+        [one] => format!("#{one}"),
+        [.., last] => format!("#{last} +{}", prs.len() - 1),
+    }
+}
+
+/// Render the Jobs table into `area`. `now` is epoch seconds.
 pub fn render(
     f: &mut Frame,
     area: Rect,
     jobs: &[Job],
     theme: &Theme,
     focused: bool,
-    band: Band,
     state: &mut TableState,
     now: i64,
 ) {
@@ -40,119 +86,209 @@ pub fn render(
     } else {
         theme.dim_style()
     };
-
     let block = Block::default()
         .borders(Borders::ALL)
-        .title(" Jobs ")
+        .title(title(jobs, theme))
         .border_style(border_style);
 
-    let compact = band == Band::Compact;
+    if jobs.is_empty() {
+        let hint =
+            "no agents here — start one with `claude --bg`, or press s to change what's listed";
+        f.render_widget(
+            Paragraph::new(Span::styled(hint, theme.dim_style())).block(block),
+            area,
+        );
+        return;
+    }
 
-    let full_widths: &[Constraint] = &[
-        Constraint::Length(2), // dot
-        Constraint::Min(16),   // name
-        Constraint::Length(9), // state
-        Constraint::Length(8), // tasks
-        Constraint::Min(20),   // worktree
-        Constraint::Length(9), // age
-    ];
-    let compact_widths: &[Constraint] = &[
-        Constraint::Length(2), // dot
-        Constraint::Min(14),   // name
-        Constraint::Length(9), // state
-        Constraint::Min(16),   // worktree (truncated)
-        Constraint::Length(9), // age
-    ];
-
-    let widths = if compact { compact_widths } else { full_widths };
-
-    let header = if compact {
-        Row::new(["", "Name", "State", "Worktree", "Age"])
-            .style(Style::new().add_modifier(Modifier::BOLD))
-    } else {
-        Row::new(["", "Name", "State", "Tasks", "Worktree", "Age"])
-            .style(Style::new().add_modifier(Modifier::BOLD))
+    let inner_w = area.width.saturating_sub(2);
+    let t = tier(inner_w);
+    let longest = |get: &dyn Fn(&Job) -> usize, lo: usize, hi: usize| {
+        jobs.iter().map(get).max().unwrap_or(lo).clamp(lo, hi) as u16
     };
+    let (name_cap, place_cap) = if t == Tier::Wide { (22, 24) } else { (18, 20) };
+    let name_w = longest(&|j| j.name.chars().count(), 5, name_cap);
+    let place_w = longest(&|j| j.place.chars().count(), 8, place_cap);
+    let models: Vec<String> = jobs.iter().map(|j| model_label(&j.model)).collect();
+    let model_w = models
+        .iter()
+        .map(|m| m.chars().count())
+        .max()
+        .unwrap_or(0)
+        .clamp(5, 12) as u16;
 
+    const DOT: u16 = 2;
+    const STAGE: u16 = 9;
+    const PR: u16 = 7;
+    const WHEN: u16 = 8;
+    const GAP: u16 = 2;
+    let (widths, header): (Vec<Constraint>, Vec<&str>) = match t {
+        Tier::Wide => (
+            vec![
+                Constraint::Length(DOT),
+                Constraint::Length(name_w),
+                Constraint::Length(STAGE),
+                Constraint::Length(model_w),
+                Constraint::Length(place_w),
+                Constraint::Fill(1),
+                Constraint::Length(PR),
+                Constraint::Length(WHEN),
+                Constraint::Length(WHEN),
+            ],
+            vec![
+                "", "Agent", "Stage", "Model", "Worktree", "Doing", "PR", "Started", "Active",
+            ],
+        ),
+        Tier::Mid => (
+            vec![
+                Constraint::Length(DOT),
+                Constraint::Length(name_w),
+                Constraint::Length(STAGE),
+                Constraint::Length(model_w),
+                Constraint::Length(place_w),
+                Constraint::Fill(1),
+                Constraint::Length(WHEN),
+                Constraint::Length(WHEN),
+            ],
+            vec![
+                "", "Agent", "Stage", "Model", "Worktree", "Doing", "Started", "Active",
+            ],
+        ),
+        Tier::Narrow => (
+            vec![
+                Constraint::Length(DOT),
+                Constraint::Length(name_w),
+                Constraint::Length(STAGE),
+                Constraint::Length(model_w),
+                Constraint::Fill(1),
+                Constraint::Length(WHEN),
+            ],
+            vec!["", "Agent", "Stage", "Model", "Worktree", "Active"],
+        ),
+        Tier::Tiny => (
+            vec![
+                Constraint::Length(DOT),
+                Constraint::Length(name_w),
+                Constraint::Length(STAGE),
+                Constraint::Fill(1),
+                Constraint::Length(WHEN),
+            ],
+            vec!["", "Agent", "Stage", "Worktree", "Active"],
+        ),
+    };
+    // Width left for the flexible "Doing" column, so it can end in an ellipsis
+    // instead of being clipped mid-word.
+    let fixed: u16 = widths
+        .iter()
+        .map(|c| match c {
+            Constraint::Length(n) => *n,
+            _ => 0,
+        })
+        .sum();
+    let doing_w = inner_w.saturating_sub(fixed + GAP * (widths.len() as u16 - 1)) as usize;
+
+    let wide = matches!(t, Tier::Wide | Tier::Mid);
     let body: Vec<Row> = jobs
         .iter()
-        .map(|j| {
-            // Dot/state colour logic.
-            let dot_color = if j.tempo == "active" {
+        .zip(models)
+        .map(|(j, model)| {
+            let stage = j.stage();
+            let color = theme.agent(stage);
+            let over = stage.is_finished() || stage == AgentStage::NoAgent;
+            let waited = j.updated_at.map(|u| now - u).unwrap_or(0);
+
+            let dot = match j.kind {
+                JobKind::Background => "●",
+                JobKind::Interactive => "◆",
+                JobKind::Orphan => "○",
+            };
+            // `tempo: active` = mid-turn right now: brighten the dot.
+            let dot_color = if stage == AgentStage::Working && j.tempo == "active" {
                 theme.accent
-            } else if j.state == "working" {
-                theme.ok
-            } else if j.state == "blocked" {
-                theme.warn
             } else {
-                theme.dim
+                color
             };
-
-            // Stuck row: blocked for more than 5 minutes.
-            let stuck =
-                j.state == "blocked" && j.updated_at.map(|u| now - u > 300).unwrap_or(false);
-
-            let row_style = if stuck {
-                Style::new().fg(theme.warn)
+            let name_style = if over {
+                theme.dim_style()
             } else {
+                Style::new().add_modifier(Modifier::BOLD)
+            };
+            let place_style = if j.worktree_gone {
+                theme.dim_style().add_modifier(Modifier::CROSSED_OUT)
+            } else if j.worktree_path.is_some() && !over {
                 Style::new()
-            };
-
-            let dot_cell = Cell::from(Span::styled("●", Style::new().fg(dot_color)));
-            let name_cell = Cell::from(Span::styled(
-                j.name.clone(),
-                Style::new().add_modifier(Modifier::BOLD),
-            ));
-            let state_cell = Cell::from(Span::styled(j.state.clone(), Style::new().fg(dot_color)));
-
-            // Tasks: "N" or "N+Q" dim when zero.
-            let tasks_text = if j.queued > 0 {
-                format!("{}+{}", j.tasks, j.queued)
             } else {
-                j.tasks.to_string()
+                theme.dim_style()
             };
-            let tasks_cell = if j.tasks == 0 && j.queued == 0 {
-                Cell::from(Span::styled(tasks_text, theme.dim_style()))
-            } else {
-                Cell::from(tasks_text)
+            let doing_style = match stage {
+                AgentStage::NeedsYou => Style::new().fg(theme.warn),
+                AgentStage::Failed => Style::new().fg(theme.err),
+                _ if over => theme.dim_style(),
+                _ => Style::new(),
             };
-
-            // Worktree: branch (or folder name), truncated to fit.
-            let wt_full = worktree_label(j.worktree_branch.as_deref(), j.worktree_path.as_deref());
-            let wt_str = if compact {
-                truncate(&wt_full, 20)
-            } else {
-                truncate(&wt_full, 40)
-            };
-            let wt_cell = Cell::from(wt_str);
-
-            // Age: "Xs ago" or dim dash.
-            let age_cell = match j.updated_at {
-                Some(u) => {
-                    let secs = (now - u).max(0) as u64;
-                    Cell::from(Span::styled(
-                        format!("{} ago", human_duration(secs)),
-                        theme.dim_style(),
-                    ))
+            // Fresh heartbeat = green; "working" but silent for 30 min = amber;
+            // an agent that has kept you waiting 5+ min = amber.
+            let active_style = match stage {
+                AgentStage::Working if j.updated_at.is_some() && waited <= 120 => {
+                    Style::new().fg(theme.ok)
                 }
-                None => Cell::from(Span::styled("—", theme.dim_style())),
+                AgentStage::Working if waited > 1800 => Style::new().fg(theme.warn),
+                AgentStage::NeedsYou if waited > 300 => Style::new().fg(theme.warn),
+                _ => theme.dim_style(),
             };
 
-            let cells: Vec<Cell> = if compact {
-                vec![dot_cell, name_cell, state_cell, wt_cell, age_cell]
-            } else {
-                vec![
-                    dot_cell, name_cell, state_cell, tasks_cell, wt_cell, age_cell,
-                ]
-            };
-
-            Row::new(cells).style(row_style)
+            let mut cells = vec![
+                Cell::from(Span::styled(dot, Style::new().fg(dot_color))),
+                Cell::from(Span::styled(
+                    ellipsize(&j.name, name_w as usize),
+                    name_style,
+                )),
+                Cell::from(Span::styled(stage.label(), Style::new().fg(color))),
+            ];
+            if t != Tier::Tiny {
+                let model_style = if over {
+                    theme.dim_style()
+                } else {
+                    Style::new()
+                };
+                cells.push(Cell::from(Span::styled(
+                    ellipsize(&model, model_w as usize),
+                    model_style,
+                )));
+            }
+            cells.push(Cell::from(Span::styled(
+                ellipsize(&j.place, place_w.max(8) as usize),
+                place_style,
+            )));
+            if wide {
+                cells.push(Cell::from(Span::styled(
+                    ellipsize(&j.doing(), doing_w),
+                    doing_style,
+                )));
+            }
+            if t == Tier::Wide {
+                cells.push(Cell::from(Span::styled(
+                    ellipsize(&pr_text(&j.prs), PR as usize),
+                    Style::new().fg(theme.accent),
+                )));
+            }
+            if wide {
+                cells.push(Cell::from(Span::styled(
+                    ago(now, j.created_at),
+                    theme.dim_style(),
+                )));
+            }
+            cells.push(Cell::from(Span::styled(
+                ago(now, j.updated_at),
+                active_style,
+            )));
+            Row::new(cells)
         })
         .collect();
 
     let table = Table::new(body, widths)
-        .header(header)
-        .column_spacing(2)
+        .header(Row::new(header).style(Style::new().add_modifier(Modifier::BOLD)))
+        .column_spacing(GAP)
         .block(block)
         .row_highlight_style(Style::new().add_modifier(Modifier::REVERSED));
 
@@ -162,12 +298,24 @@ pub fn render(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::collect::jobs::Job;
-    use crate::theme::Theme;
-    use ratatui::{backend::TestBackend, layout::Rect, widgets::TableState, Terminal};
+    use ratatui::{backend::TestBackend, Terminal};
 
-    fn buffer_text(buf: &ratatui::buffer::Buffer) -> String {
-        buf.content.iter().map(|c| c.symbol()).collect()
+    fn draw(jobs: &[Job], w: u16, now: i64) -> String {
+        let mut term = Terminal::new(TestBackend::new(w, 12)).unwrap();
+        let mut st = TableState::default();
+        let theme = Theme::default();
+        term.draw(|f| render(f, f.area(), jobs, &theme, true, &mut st, now))
+            .unwrap();
+        // One string per screen row, so assertions can't match across a wrap.
+        let buf = term.backend().buffer();
+        (0..buf.area.height)
+            .map(|y| {
+                (0..buf.area.width)
+                    .map(|x| buf[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     fn job(name: &str, state: &str) -> Job {
@@ -176,51 +324,112 @@ mod tests {
             name: name.into(),
             state: state.into(),
             tempo: "active".into(),
-            intent: "doing things".into(),
-            tasks: 1,
-            queued: 0,
-            cwd: String::new(),
-            worktree_path: None,
-            worktree_branch: Some("feat/demo".into()),
-            created_at: Some(0),
-            updated_at: Some(100),
+            detail: "running the test suite".into(),
+            worktree_path: Some("/r/.claude/worktrees/demo".into()),
+            place: "demo".into(),
+            model: "claude-opus-5-5".into(),
+            prs: vec!["41".into(), "43".into()],
+            created_at: Some(1_000 - 7200),
+            updated_at: Some(1_000 - 90),
+            ..Default::default()
         }
     }
 
     #[test]
-    fn renders_job_row() {
-        let mut term = Terminal::new(TestBackend::new(120, 12)).unwrap();
-        let mut st = TableState::default();
-        let theme = Theme::default();
-        let jobs = vec![job("MyAgent", "working")];
-        term.draw(|f| {
-            render(
-                f,
-                Rect {
-                    x: 0,
-                    y: 0,
-                    width: 120,
-                    height: 12,
-                },
-                &jobs,
-                &theme,
-                true,
-                crate::layout::Band::Wide,
-                &mut st,
-                200,
-            )
-        })
-        .unwrap();
-        let s = buffer_text(term.backend().buffer());
-        assert!(s.contains("MyAgent"), "expected 'MyAgent' in buffer");
-        assert!(s.contains("Jobs"), "expected 'Jobs' block title in buffer");
-        assert!(
-            s.contains("Worktree"),
-            "expected 'Worktree' header in buffer"
-        );
-        assert!(
-            s.contains("feat/demo"),
-            "expected worktree branch value in buffer"
-        );
+    fn wide_row_shows_who_where_what_and_when() {
+        let s = draw(&[job("MyAgent", "working")], 140, 1_000);
+        for want in [
+            "MyAgent",
+            "working",
+            "opus 5.5",
+            "demo",
+            "running the test suite",
+            "#43 +1",
+            "2h ago",
+            "1m ago",
+        ] {
+            assert!(s.contains(want), "expected {want:?} in:\n{s}");
+        }
+        for header in [
+            "Agent", "Stage", "Model", "Worktree", "Doing", "PR", "Started", "Active",
+        ] {
+            assert!(s.contains(header), "expected header {header:?}");
+        }
+    }
+
+    #[test]
+    fn title_counts_agents_by_stage() {
+        let mut blocked = job("B", "blocked");
+        blocked.needs = "pick a router".into();
+        let jobs = [
+            blocked,
+            job("W1", "working"),
+            job("W2", "working"),
+            job("D", "done"),
+        ];
+        let s = draw(&jobs, 140, 1_000);
+        assert!(s.contains("1 needs you"), "{s}");
+        assert!(s.contains("2 working"));
+        assert!(s.contains("1 done"));
+        // A blocked agent says what it needs rather than what it was doing.
+        assert!(s.contains("needs: pick a router"));
+    }
+
+    #[test]
+    fn narrow_keeps_identity_stage_and_recency() {
+        let s = draw(&[job("MyAgent", "working")], 72, 1_000);
+        assert!(s.contains("MyAgent") && s.contains("working") && s.contains("demo"));
+        assert!(s.contains("1m ago") && s.contains("opus 5.5"));
+        assert!(!s.contains("Doing") && !s.contains("Started"));
+    }
+
+    #[test]
+    fn each_agent_shows_its_own_model() {
+        let mut fable = job("Fable", "working");
+        fable.model = "claude-fable-5-2".into();
+        // No transcript yet: the launch alias is all we know.
+        let mut alias = job("Alias", "working");
+        alias.model = "sonnet".into();
+        let mut unknown = job("Unknown", "working");
+        unknown.model = String::new();
+        let s = draw(&[job("Opus", "working"), fable, alias, unknown], 140, 1_000);
+        let row = |name: &str| s.lines().find(|l| l.contains(name)).unwrap().to_string();
+        assert!(row("Opus").contains("opus 5.5"));
+        assert!(row("Fable").contains("fable 5.2"));
+        assert!(row("Alias").contains("sonnet"));
+        assert!(!row("Unknown").contains("5."));
+    }
+
+    #[test]
+    fn tiny_width_drops_the_model_column() {
+        let s = draw(&[job("MyAgent", "working")], 60, 1_000);
+        assert!(s.contains("MyAgent") && s.contains("working") && s.contains("1m ago"));
+        assert!(!s.contains("Model") && !s.contains("opus"));
+    }
+
+    #[test]
+    fn long_doing_text_is_ellipsized_not_wrapped() {
+        let mut j = job("A", "working");
+        j.detail = "x".repeat(400);
+        let s = draw(&[j], 140, 1_000);
+        assert!(s.contains('…'));
+        assert!(s.contains("1m ago")); // the trailing columns survive
+    }
+
+    #[test]
+    fn empty_state_explains_itself() {
+        let s = draw(&[], 100, 0);
+        assert!(s.contains("no agents here"));
+    }
+
+    #[test]
+    fn interactive_and_orphan_rows_are_marked() {
+        let mut live = job("tty", "working");
+        live.kind = JobKind::Interactive;
+        let mut orphan = job("left-behind", "no agent");
+        orphan.kind = JobKind::Orphan;
+        let s = draw(&[live, orphan], 140, 1_000);
+        assert!(s.contains('◆') && s.contains('○'));
+        assert!(s.contains("no agent"));
     }
 }

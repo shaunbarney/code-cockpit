@@ -8,7 +8,73 @@ use std::time::Duration;
 use crate::app::DashboardData;
 use crate::collect::git::{self, Worktree};
 use crate::collect::jobs::{self, Job};
+use crate::collect::link::{link, LinkCfg};
 use crate::collect::loc::{self, LocRow};
+use crate::config::Config;
+use crate::widget::WidgetKind;
+
+/// The live configuration, shared between the UI thread (which edits it from
+/// the settings panel) and the refresh threads (which read it each tick).
+pub type SharedCfg = Arc<Mutex<Config>>;
+
+/// Every agent on disk: Claude Code's background jobs, plus Codex sessions
+/// when enabled. (Interactive Claude sessions are added by `link`.)
+fn gather_agents(cfg: &Config) -> Vec<jobs::Job> {
+    let mut all = jobs::gather_jobs();
+    if cfg.agents.codex {
+        all.extend(crate::collect::codex::gather_codex());
+    }
+    all
+}
+
+fn link_cfg(root: &str, cfg: &Config) -> LinkCfg {
+    LinkCfg {
+        root: root.to_string(),
+        repo_only: cfg.agents.repo_only,
+        interactive: cfg.agents.interactive,
+        orphan_rows: cfg.agents.orphan_rows,
+        hide_finished_secs: (cfg.agents.hide_finished_hours > 0)
+            .then(|| cfg.agents.hide_finished_hours as i64 * 3600),
+        stale_secs: cfg.worktrees.stale_days.max(1) as i64 * 86_400,
+    }
+}
+
+/// Publish the agents list and the worktrees it was joined against together,
+/// so the two tables never disagree within a frame. `fresh_git` marks a publish
+/// carrying newly gathered git data; a re-join of older worktrees (passing the
+/// generation it read) is dropped for the worktree half if git data moved on.
+fn publish_linked(
+    data: &Arc<Mutex<DashboardData>>,
+    jobs: Vec<Job>,
+    wts: Vec<Worktree>,
+    read_gen: Option<u64>,
+) {
+    let mut d = data.lock().unwrap();
+    match read_gen {
+        None => {
+            d.worktrees = wts;
+            d.wt_gen += 1;
+        }
+        Some(g) if g == d.wt_gen => d.worktrees = wts,
+        Some(_) => {} // newer git data landed meanwhile — keep it
+    }
+    d.jobs = jobs;
+    d.rev += 1;
+}
+
+/// Re-read the agents and re-join them to the last-published worktrees. Cheap
+/// (a handful of small files), so it runs on the fast cadence and right after a
+/// settings change.
+pub fn relink(root: &str, data: &Arc<Mutex<DashboardData>>, cfg: &SharedCfg) {
+    let c = cfg.lock().unwrap().clone();
+    let (wts, live, gen) = {
+        let d = data.lock().unwrap();
+        (d.worktrees.clone(), d.live.clone(), d.wt_gen)
+    };
+    let now = chrono::Utc::now().timestamp();
+    let (jobs, wts) = link(gather_agents(&c), &live, wts, &link_cfg(root, &c), now);
+    publish_linked(data, jobs, wts, Some(gen));
+}
 
 pub fn publish_worktrees(data: &Arc<Mutex<DashboardData>>, wts: Vec<Worktree>) {
     let mut d = data.lock().unwrap();
@@ -19,12 +85,6 @@ pub fn publish_worktrees(data: &Arc<Mutex<DashboardData>>, wts: Vec<Worktree>) {
 pub fn publish_loc(data: &Arc<Mutex<DashboardData>>, loc: Vec<LocRow>) {
     let mut d = data.lock().unwrap();
     d.loc = loc;
-    d.rev += 1;
-}
-
-pub fn publish_jobs(data: &Arc<Mutex<DashboardData>>, jobs: Vec<Job>) {
-    let mut d = data.lock().unwrap();
-    d.jobs = jobs;
     d.rev += 1;
 }
 
@@ -76,33 +136,49 @@ pub fn publish_skills(data: &Arc<Mutex<DashboardData>>, list: Vec<crate::collect
 /// Gather everything except the network `git fetch` and publish it. This is the
 /// per-tick work of the slow loop; `git fetch` is throttled separately.
 /// (Skill usage is scanned on the cost thread, alongside the transcript walk.)
-fn gather_all(root: &str, data: &Arc<Mutex<DashboardData>>) {
-    let wts = git::gather_worktrees(root);
-    // Jobs list includes a synthetic "no agent" row for each worktree no job owns.
-    publish_jobs(
-        data,
-        jobs::merge_orphan_worktrees(jobs::gather_jobs(), &wts),
-    );
-    publish_worktrees(data, wts);
-    publish_loc(data, loc::loc_rows(root));
-    publish_activity(data, crate::collect::activity::read_history());
-    publish_containers(data, crate::collect::docker::gather_containers());
-    publish_endpoints(
-        data,
-        crate::collect::ports::gather_endpoints(&crate::config::load(), root),
-    );
+///
+/// Collectors for widgets the user has hidden are skipped entirely — a
+/// Jobs + Worktrees dashboard runs no `docker`, `tokei` or port probes.
+fn gather_all(root: &str, data: &Arc<Mutex<DashboardData>>, cfg: &SharedCfg) {
+    let c = cfg.lock().unwrap().clone();
+    let on = c.enabled_widgets();
+    let has = |k: WidgetKind| on.contains(&k);
+
+    if has(WidgetKind::Worktrees) || has(WidgetKind::Jobs) {
+        let wts = git::gather_worktrees(root);
+        let live = { data.lock().unwrap().live.clone() };
+        let now = chrono::Utc::now().timestamp();
+        let (jobs, wts) = link(gather_agents(&c), &live, wts, &link_cfg(root, &c), now);
+        publish_linked(data, jobs, wts, None);
+    }
+    if has(WidgetKind::Code) {
+        publish_loc(data, loc::loc_rows(root));
+    }
+    if has(WidgetKind::Activity) {
+        publish_activity(data, crate::collect::activity::read_history());
+    }
+    if has(WidgetKind::Docker) {
+        publish_containers(data, crate::collect::docker::gather_containers());
+    }
+    if has(WidgetKind::Ports) {
+        // Re-read from disk so hand edits to `[[endpoints]]` apply live.
+        publish_endpoints(
+            data,
+            crate::collect::ports::gather_endpoints(&crate::config::load(), root),
+        );
+    }
 }
 
 /// One full gather + publish, including a `git fetch` (used at startup and on
 /// the manual `r` refresh, where the user expects freshly fetched remotes).
-pub fn refresh_now(root: &str, data: &Arc<Mutex<DashboardData>>) {
+pub fn refresh_now(root: &str, data: &Arc<Mutex<DashboardData>>, cfg: &SharedCfg) {
     git::fetch_origin(root);
-    gather_all(root, data);
+    gather_all(root, data, cfg);
 }
 
 /// Spawn the slow (10 s) refresh loop and a fast (2 s) jobs loop.
 /// Both threads share the same returned stop flag.
-pub fn spawn(root: String, data: Arc<Mutex<DashboardData>>) -> Arc<AtomicBool> {
+pub fn spawn(root: String, data: Arc<Mutex<DashboardData>>, cfg: SharedCfg) -> Arc<AtomicBool> {
     let stop = Arc::new(AtomicBool::new(false));
 
     // Slow thread: worktrees/loc/jobs/activity/docker/endpoints/repo every 10 s.
@@ -111,13 +187,18 @@ pub fn spawn(root: String, data: Arc<Mutex<DashboardData>>) -> Arc<AtomicBool> {
     let s = stop.clone();
     let root2 = root.clone();
     let data2 = data.clone();
+    let cfg2 = cfg.clone();
     thread::spawn(move || {
+        // Show local state straight away: the first `git fetch` below can take
+        // several seconds on a slow network, and the tables shouldn't sit
+        // empty behind it.
+        gather_all(&root2, &data2, &cfg2);
         let mut tick: u32 = 0;
         while !s.load(Ordering::Relaxed) {
             if tick % 6 == 0 {
                 git::fetch_origin(&root2);
             }
-            gather_all(&root2, &data2);
+            gather_all(&root2, &data2, &cfg2);
             tick = tick.wrapping_add(1);
             // Sleep in 100 ms slices so the stop flag is checked promptly.
             for _ in 0..100 {
@@ -130,18 +211,26 @@ pub fn spawn(root: String, data: Arc<Mutex<DashboardData>>) -> Arc<AtomicBool> {
     });
 
     // Fast thread: jobs every 2 s (20 × 100 ms ticks) — the one widget that
-    // genuinely benefits from a tight cadence (live agent state).
+    // genuinely benefits from a tight cadence (live agent state). Every third
+    // tick (~6 s) it also asks the `claude` CLI which sessions are live.
     let s = stop.clone();
     let data3 = data.clone();
+    let cfg3 = cfg.clone();
+    let root3 = root.clone();
     thread::spawn(move || {
+        let mut tick: u32 = 0;
         while !s.load(Ordering::Relaxed) {
-            // Merge against the last-published worktrees (refreshed by the slow
-            // thread) so orphan-worktree rows stay present between slow ticks.
-            let wts = { data3.lock().unwrap().worktrees.clone() };
-            publish_jobs(
-                &data3,
-                jobs::merge_orphan_worktrees(jobs::gather_jobs(), &wts),
-            );
+            let on = { cfg3.lock().unwrap().enabled_widgets() };
+            if on.contains(&WidgetKind::Jobs) || on.contains(&WidgetKind::Worktrees) {
+                if tick % 3 == 0 {
+                    let live = crate::collect::agents::gather_live();
+                    data3.lock().unwrap().live = live;
+                }
+                // Re-join against the last-published worktrees (refreshed by the
+                // slow thread) so stages and orphan rows track agent state.
+                relink(&root3, &data3, &cfg3);
+            }
+            tick = tick.wrapping_add(1);
             for _ in 0..20 {
                 if s.load(Ordering::Relaxed) {
                     break;
@@ -156,22 +245,34 @@ pub fn spawn(root: String, data: Arc<Mutex<DashboardData>>) -> Arc<AtomicBool> {
     let s = stop.clone();
     let root_cost = root.clone();
     thread::spawn(move || {
-        // Best-effort live price refresh at startup; ignore result.
-        let _ = crate::collect::pricing::fetch_litellm();
+        let mut prices_fetched = false;
         let mut cache = crate::collect::usage::UsageCache::new();
         let mut tool_cache = crate::collect::tools::ToolCache::new();
         let mut skill_cache = crate::collect::skills::SkillCache::new();
         while !s.load(Ordering::Relaxed) {
-            publish_usage(&data, crate::collect::usage::scan_all(&mut cache));
-            let now_ms = chrono::Utc::now().timestamp_millis();
-            publish_tools(
-                &data,
-                crate::collect::tools::scan_tools(&mut tool_cache, now_ms, 7),
-            );
-            publish_skills(
-                &data,
-                crate::collect::skills::scan_skills(&mut skill_cache, &root_cost),
-            );
+            // Each transcript scan runs only while a widget that shows it is on.
+            let on = { cfg.lock().unwrap().enabled_widgets() };
+            if on.contains(&WidgetKind::Cost) || on.contains(&WidgetKind::Activity) {
+                if !prices_fetched {
+                    // Best-effort live price refresh, once; ignore result.
+                    let _ = crate::collect::pricing::fetch_litellm();
+                    prices_fetched = true;
+                }
+                publish_usage(&data, crate::collect::usage::scan_all(&mut cache));
+            }
+            if on.contains(&WidgetKind::Procs) {
+                let now_ms = chrono::Utc::now().timestamp_millis();
+                publish_tools(
+                    &data,
+                    crate::collect::tools::scan_tools(&mut tool_cache, now_ms, 7),
+                );
+            }
+            if on.contains(&WidgetKind::Repo) {
+                publish_skills(
+                    &data,
+                    crate::collect::skills::scan_skills(&mut skill_cache, &root_cost),
+                );
+            }
             for _ in 0..100 {
                 if s.load(Ordering::Relaxed) {
                     break;
@@ -206,15 +307,50 @@ mod tests {
                 path: String::new(),
                 branch: String::new(),
                 ahead: 0,
-                dirty: 0,
-                committed: (0, 0),
-                uncommitted: (0, 0),
-                age: String::new(),
+                ..Default::default()
             }],
         );
 
         let d = data.lock().unwrap();
         assert_eq!(d.worktrees.len(), 1);
         assert_eq!(d.loc.len(), 1); // untouched
+    }
+
+    fn named(name: &str) -> Worktree {
+        Worktree {
+            name: name.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn stale_rejoin_never_overwrites_newer_git_data() {
+        let data = Arc::new(Mutex::new(DashboardData::default()));
+        // The fast thread reads generation 0, then the slow thread publishes
+        // fresh git data before the fast thread's re-join lands.
+        let read_gen = data.lock().unwrap().wt_gen;
+        publish_linked(&data, vec![], vec![named("fresh")], None);
+        publish_linked(
+            &data,
+            vec![Job::default()],
+            vec![named("old")],
+            Some(read_gen),
+        );
+        let d = data.lock().unwrap();
+        assert_eq!(d.worktrees[0].name, "fresh"); // git half kept
+        assert_eq!(d.jobs.len(), 1); // agent half still applied
+        assert_eq!(d.rev, 2);
+    }
+
+    #[test]
+    fn link_cfg_maps_settings() {
+        let mut cfg = Config::default();
+        assert_eq!(link_cfg("/r", &cfg).hide_finished_secs, None); // 0 = never
+        cfg.agents.hide_finished_hours = 24;
+        cfg.worktrees.stale_days = 7;
+        let l = link_cfg("/r", &cfg);
+        assert_eq!(l.hide_finished_secs, Some(86_400));
+        assert_eq!(l.stale_secs, 7 * 86_400);
+        assert_eq!(l.root, "/r");
     }
 }

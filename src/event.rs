@@ -18,6 +18,7 @@ use ratatui::widgets::{Block, Borders};
 use crate::app::{App, Detail, DiffView, View};
 use crate::collect::git_detail::{self, DiffMode};
 use crate::refresh;
+use crate::settings::{self, SettingsAction};
 use crate::theme::Theme;
 use crate::widget::WidgetKind;
 
@@ -37,6 +38,7 @@ pub enum Action {
     Drill,
     Back,
     Help,
+    Settings,
     None,
 }
 
@@ -60,6 +62,7 @@ pub fn map_key(code: KeyCode, mods: KeyModifiers) -> Action {
         KeyCode::Char('e') => Action::Expand,
         KeyCode::Enter => Action::Drill,
         KeyCode::Char('?') => Action::Help,
+        KeyCode::Char('s') | KeyCode::Char(',') => Action::Settings,
         _ => Action::None,
     }
 }
@@ -326,12 +329,17 @@ fn apply(app: &mut App, action: Action, root: &str) {
                 .is_ok()
             {
                 let d = app.data.clone();
+                let c = app.cfg.clone();
                 let r = root.to_string();
                 thread::spawn(move || {
-                    refresh::refresh_now(&r, &d);
+                    refresh::refresh_now(&r, &d, &c);
                     REFRESH_INFLIGHT.store(false, Ordering::Release);
                 });
             }
+        }
+        Action::Settings => {
+            app.show_help = false;
+            app.open_settings();
         }
         Action::FocusNext => app.focus_next(),
         Action::FocusPrev => app.focus_prev(),
@@ -438,11 +446,39 @@ fn apply(app: &mut App, action: Action, root: &str) {
     }
 }
 
+/// Run a settings-panel action, then make its effect visible immediately:
+/// re-join agents/worktrees under the new rules, and fetch data for a widget
+/// that was just switched on rather than waiting for its next tick.
+fn apply_settings(app: &mut App, action: SettingsAction, root: &str) {
+    let out = settings::apply(app, action);
+    if out.changed {
+        refresh::relink(root, &app.data, &app.cfg);
+    }
+    if out.widget_enabled {
+        apply(app, Action::Refresh, root);
+    }
+}
+
 fn handle_mouse(app: &mut App, m: MouseEvent, root: &str) {
     let pos = Position {
         x: m.column,
         y: m.row,
     };
+    // The settings panel is modal: clicks land on its rows, nothing behind it.
+    if let Some(ui) = app.settings.as_mut() {
+        match m.kind {
+            MouseEventKind::Down(MouseButton::Left) => {
+                if let Some(i) = ui.item_at(pos.x, pos.y) {
+                    ui.cursor = i;
+                    apply_settings(app, SettingsAction::Toggle, root);
+                }
+            }
+            MouseEventKind::ScrollDown => apply_settings(app, SettingsAction::Down, root),
+            MouseEventKind::ScrollUp => apply_settings(app, SettingsAction::Up, root),
+            _ => {}
+        }
+        return;
+    }
     match m.kind {
         MouseEventKind::Down(MouseButton::Left) => {
             if let Some(kind) = app.rects.widget_at(pos) {
@@ -477,8 +513,9 @@ pub fn run(root: &str) -> io::Result<()> {
         ratatui::restore();
         return Err(e);
     }
-    let mut app = App::new(Theme::default());
-    let stop = refresh::spawn(root.to_string(), app.data.clone());
+    let (cfg, cfg_path) = crate::config::load_with_path();
+    let mut app = App::with_config(Theme::default(), cfg, cfg_path);
+    let stop = refresh::spawn(root.to_string(), app.data.clone(), app.cfg.clone());
     let res = event_loop(&mut term, &mut app, root);
     stop.store(true, Ordering::Relaxed);
     let _ = execute!(io::stdout(), DisableMouseCapture);
@@ -508,8 +545,13 @@ fn event_loop<B: ratatui::backend::Backend>(
         if event::poll(Duration::from_millis(250))? {
             match event::read()? {
                 Event::Key(k) if k.kind == KeyEventKind::Press => {
-                    let a = map_key(k.code, k.modifiers);
-                    apply(app, a, root);
+                    if app.settings.is_some() {
+                        // Modal: the panel owns the keyboard while it's open.
+                        apply_settings(app, settings::map_key(k.code, k.modifiers), root);
+                    } else {
+                        let a = map_key(k.code, k.modifiers);
+                        apply(app, a, root);
+                    }
                 }
                 Event::Mouse(m) => handle_mouse(app, m, root),
                 Event::Resize(_, _) => last_rev = u64::MAX, // force a redraw next iteration
@@ -601,6 +643,33 @@ mod tests {
         apply(&mut app, Action::FocusLeft, ".");
         assert_eq!(app.focus, WidgetKind::Worktrees);
     }
+    #[test]
+    fn s_opens_settings_and_closes_help() {
+        assert!(matches!(
+            map_key(KeyCode::Char('s'), KeyModifiers::NONE),
+            Action::Settings
+        ));
+        let mut app = App::new(Theme::default());
+        app.show_help = true;
+        apply(&mut app, Action::Settings, ".");
+        assert!(app.settings.is_some());
+        assert!(!app.show_help);
+    }
+
+    #[test]
+    fn settings_hit_test_only_matches_drawn_item_rows() {
+        let mut app = App::new(Theme::default());
+        app.open_settings();
+        let ui = app.settings.as_mut().unwrap();
+        // As if the panel was drawn with item 2 on screen row 7, columns 10..60.
+        ui.hit = vec![(7, 2)];
+        ui.hit_x = (10, 60);
+        assert_eq!(ui.item_at(20, 7), Some(2));
+        assert_eq!(ui.item_at(2, 7), None); // left of the panel
+        assert_eq!(ui.item_at(60, 7), None); // on its right border
+        assert_eq!(ui.item_at(20, 9), None); // a heading / blank row
+    }
+
     #[test]
     fn row_at_maps_clicks() {
         let inner = Rect {

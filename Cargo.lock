@@ -256,7 +256,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c8d4a3bb8b1e0c1050499d1815f5ab16d04f0959b233085fb31653fbfc9d98f9"
 
 [[package]]
-name = "claude-cockpit"
+name = "code-cockpit"
 version = "0.1.1"
 dependencies = [
  "chrono",
@@ -269,6 +269,7 @@ dependencies = [
  "serde_json",
  "tokei",
  "toml",
+ "toml_edit",
  "ureq",
 ]
 

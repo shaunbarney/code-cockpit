@@ -1,6 +1,6 @@
-# Contributing to claude-cockpit
+# Contributing to code-cockpit
 
-Thanks for your interest in improving `claude-cockpit`! This is a small, focused
+Thanks for your interest in improving `code-cockpit`! This is a small, focused
 Rust TUI — contributions that keep it fast, dependency-light, and read-only are
 very welcome.
 
@@ -9,8 +9,8 @@ very welcome.
 You need a recent Rust toolchain (via [`rustup`](https://rustup.rs)):
 
 ```bash
-git clone https://github.com/shaunbarney/claude-cockpit
-cd claude-cockpit
+git clone https://github.com/shaunbarney/code-cockpit
+cd code-cockpit
 cargo build
 cargo run            # launch the TUI against the current repo
 ```

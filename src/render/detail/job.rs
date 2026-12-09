@@ -8,9 +8,9 @@ use ratatui::widgets::{
 };
 use ratatui::Frame;
 
-use crate::collect::jobs::{Job, JobEvent};
+use crate::collect::jobs::{AgentStage, Job, JobEvent, JobKind, Tool};
 use crate::theme::Theme;
-use crate::util::{human_duration, worktree_label};
+use crate::util::{ago, ellipsize, thousands, worktree_label};
 
 /// Colour a state string using theme semantics.
 fn state_style(state: &str, theme: &Theme) -> Style {
@@ -40,43 +40,100 @@ pub fn render(
 }
 
 fn render_header(f: &mut Frame, area: ratatui::layout::Rect, job: &Job, theme: &Theme, now: i64) {
-    let title = format!(" Job · {} ", job.name);
+    // Codex thread names can be a whole sentence.
+    let title = format!(
+        " Job · {} ",
+        ellipsize(&job.name, area.width.saturating_sub(12) as usize)
+    );
     let block = Block::default()
         .borders(Borders::ALL)
         .title(title)
         .title_style(theme.title());
 
-    let state_sp = Span::styled(job.state.clone(), state_style(&job.state, theme));
-    let tempo_sp = Span::styled(job.tempo.clone(), theme.dim_style());
-
-    let duration_val = job
-        .created_at
-        .map(|c| human_duration((now - c).max(0) as u64))
-        .unwrap_or_else(|| "—".to_string());
-    let updated_val = job
-        .updated_at
-        .map(|u| format!("{} ago", human_duration((now - u).max(0) as u64)))
-        .unwrap_or_else(|| "—".to_string());
+    let stage = job.stage();
+    let kind = match (job.tool, job.kind) {
+        (Tool::Codex, _) => "Codex session",
+        (_, JobKind::Background) => "background agent",
+        (_, JobKind::Interactive) => "interactive session",
+        (_, JobKind::Orphan) => "worktree with no agent",
+    };
+    let worktree = if job.worktree_path.is_some() || job.place.is_empty() {
+        worktree_label(job.worktree_branch.as_deref(), job.worktree_path.as_deref())
+    } else {
+        job.place.clone()
+    };
+    let branch = job
+        .worktree_branch
+        .as_deref()
+        .filter(|b| !b.is_empty())
+        .map(|b| format!("  ({b})"))
+        .unwrap_or_default();
+    let prs = if job.prs.is_empty() {
+        "—".to_string()
+    } else {
+        job.prs
+            .iter()
+            .map(|p| format!("#{p}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let doing_style = match stage {
+        AgentStage::NeedsYou => Style::new().fg(theme.warn),
+        AgentStage::Failed => Style::new().fg(theme.err),
+        _ => Style::new(),
+    };
+    let width = area.width.saturating_sub(2) as usize;
+    let label = |s: &'static str| Span::styled(s, theme.dim_style());
 
     let lines: Vec<Line> = vec![
         Line::from(vec![
-            Span::raw("State: "),
-            state_sp,
-            Span::raw("  Tempo: "),
-            tempo_sp,
+            label("Stage     "),
+            Span::styled(stage.label(), Style::new().fg(theme.agent(stage))),
+            Span::styled(format!("  ·  {kind}"), theme.dim_style()),
+            Span::styled(
+                if job.model.is_empty() {
+                    String::new()
+                } else {
+                    let effort = if job.effort.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" ({})", job.effort)
+                    };
+                    format!("  ·  model {}{effort}", job.model)
+                },
+                theme.dim_style(),
+            ),
         ]),
         Line::from(vec![
-            Span::raw("Worktree: "),
-            Span::raw(worktree_label(
-                job.worktree_branch.as_deref(),
-                job.worktree_path.as_deref(),
-            )),
+            label("Worktree  "),
+            Span::raw(worktree),
+            Span::styled(branch, theme.dim_style()),
         ]),
         Line::from(vec![
-            Span::raw("Duration: "),
-            Span::raw(duration_val),
-            Span::raw("   Updated: "),
-            Span::styled(updated_val, theme.dim_style()),
+            label("When      "),
+            Span::raw(format!("started {}", ago(now, job.created_at))),
+            Span::styled("  ·  ", theme.dim_style()),
+            Span::raw(format!("last active {}", ago(now, job.updated_at))),
+        ]),
+        Line::from(vec![
+            label("PRs       "),
+            Span::styled(prs, Style::new().fg(theme.accent)),
+            Span::styled(
+                format!(
+                    "  ·  {} tokens  ·  {} running, {} queued",
+                    thousands(job.tokens),
+                    job.tasks,
+                    job.queued
+                ),
+                theme.dim_style(),
+            ),
+        ]),
+        Line::from(vec![
+            label("Doing     "),
+            Span::styled(
+                ellipsize(&job.doing(), width.saturating_sub(10)),
+                doing_style,
+            ),
         ]),
     ];
 
@@ -171,6 +228,10 @@ mod tests {
             worktree_branch: Some("feat/demo".into()),
             created_at: Some(1_000_000),
             updated_at: Some(1_000_060),
+            detail: "PR #47 CI started".into(),
+            prs: vec!["47".into()],
+            tokens: 146_595,
+            ..Default::default()
         }
     }
 
@@ -217,9 +278,23 @@ mod tests {
             "expected job name in buffer"
         );
         assert!(
-            s.contains("Worktree:"),
-            "expected 'Worktree:' label in header"
+            s.contains("Worktree"),
+            "expected 'Worktree' label in header"
         );
+        // The header answers: what stage, since when, which PR, doing what.
+        for want in [
+            "working",
+            "background agent",
+            "(feat/demo)",
+            "started 16m ago",
+            "last active 15m ago",
+            "#47",
+            "146,595 tokens",
+            "3 running, 1 queued",
+            "PR #47 CI started",
+        ] {
+            assert!(s.contains(want), "expected {want:?} in header");
+        }
         assert!(
             s.contains("governour-cockpit"),
             "expected worktree folder name in header (folder wins over branch)"

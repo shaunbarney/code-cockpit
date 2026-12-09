@@ -22,23 +22,34 @@ pub fn band(a: Rect) -> Band {
     }
 }
 
-pub fn cols_for(b: Band) -> usize {
-    match b {
+/// Grid columns for `n` widgets in band `b`. A short list gets fewer, wider
+/// columns than the band allows: one or two widgets stack full-width (tables
+/// need the room for their columns), up to four form a 2-wide grid.
+pub fn cols_for(b: Band, n: usize) -> usize {
+    let by_band = match b {
         Band::Compact => 1,
         Band::Medium => 2,
         Band::Wide => 3,
         Band::TooSmall => 1,
-    }
+    };
+    let by_count = match n {
+        0..=2 => 1,
+        3..=4 => 2,
+        _ => 3,
+    };
+    by_band.min(by_count)
 }
 
-pub fn widgets_for(b: Band) -> Vec<WidgetKind> {
-    use WidgetKind::*;
-    match b {
-        Band::Compact => vec![Worktrees, Jobs, Cost],
-        Band::Medium => WidgetKind::all()[..6].to_vec(),
-        Band::Wide => WidgetKind::all().to_vec(),
-        Band::TooSmall => vec![],
-    }
+/// The widgets to draw in band `b`: the user's enabled list, in their order,
+/// trimmed to what the band has room for (3 / 6 / all).
+pub fn widgets_for(b: Band, enabled: &[WidgetKind]) -> Vec<WidgetKind> {
+    let cap = match b {
+        Band::Compact => 3,
+        Band::Medium => 6,
+        Band::Wide => usize::MAX,
+        Band::TooSmall => 0,
+    };
+    enabled.iter().copied().take(cap).collect()
 }
 
 /// Place `kinds` into a `cols`-wide grid within `area`.
@@ -94,6 +105,32 @@ mod tests {
         assert_eq!(band(r(90, 30)), Band::Compact);
         assert_eq!(band(r(130, 40)), Band::Medium);
         assert_eq!(band(r(200, 50)), Band::Wide);
+    }
+    #[test]
+    fn default_selection_keeps_the_classic_grids() {
+        let all = WidgetKind::all();
+        use WidgetKind::*;
+        assert_eq!(widgets_for(Band::Compact, all), vec![Worktrees, Jobs, Cost]);
+        assert_eq!(widgets_for(Band::Medium, all).len(), 6);
+        assert_eq!(widgets_for(Band::Wide, all).len(), all.len());
+        assert!(widgets_for(Band::TooSmall, all).is_empty());
+        assert_eq!(cols_for(Band::Compact, 3), 1);
+        assert_eq!(cols_for(Band::Medium, 6), 2);
+        assert_eq!(cols_for(Band::Wide, 9), 3);
+    }
+    #[test]
+    fn a_short_selection_gets_wide_stacked_cells() {
+        use WidgetKind::*;
+        // The user's order is kept, and two tables stack full-width even on a
+        // very wide terminal rather than being squeezed side by side.
+        let picked = [Jobs, Worktrees];
+        assert_eq!(widgets_for(Band::Wide, &picked), vec![Jobs, Worktrees]);
+        assert_eq!(cols_for(Band::Wide, 2), 1);
+        let placed = place(r(200, 60), &picked, cols_for(Band::Wide, 2));
+        assert_eq!(placed[0].1.width, 200);
+        assert!(placed[1].1.y > placed[0].1.y);
+        assert_eq!(cols_for(Band::Wide, 4), 2);
+        assert_eq!(cols_for(Band::Compact, 4), 1);
     }
     #[test]
     fn place_covers_area() {

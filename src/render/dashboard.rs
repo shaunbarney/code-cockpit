@@ -17,6 +17,9 @@ pub fn render(f: &mut Frame, app: &mut App) {
     if app.show_help {
         draw_help(f, f.area(), &app.theme.clone());
     }
+    if app.settings.is_some() {
+        crate::render::settings::render(f, f.area(), app);
+    }
 }
 
 fn draw_help(f: &mut Frame, area: Rect, theme: &Theme) {
@@ -39,6 +42,7 @@ fn draw_help(f: &mut Frame, area: Rect, theme: &Theme) {
         "  j / k          select row in table\n",
         "  Enter          drill in\n",
         "  e              expand widget\n",
+        "  s              settings: choose widgets\n",
         "  r              refresh now\n",
         "  ?  help    Esc  back\n",
         "  q              quit",
@@ -107,7 +111,12 @@ fn draw_content(f: &mut Frame, app: &mut App) {
             let job_opt = { app.data.lock().unwrap().jobs.get(idx).cloned() };
             match job_opt {
                 Some(job) => {
-                    let events = crate::collect::jobs::read_timeline(&job.id, 200);
+                    let events = match (job.tool, job.transcript.as_deref()) {
+                        (crate::collect::jobs::Tool::Codex, Some(rollout)) => {
+                            crate::collect::codex::read_timeline(rollout, 200)
+                        }
+                        _ => crate::collect::jobs::read_timeline(&job.id, 200),
+                    };
                     crate::render::detail::job::render(
                         f,
                         outer[0],
@@ -316,8 +325,19 @@ fn draw_content(f: &mut Frame, app: &mut App) {
 
     let (kinds, cols) = match app.view {
         View::Expanded(k) => (vec![k], 1usize),
-        _ => (widgets_for(b), cols_for(b)),
+        _ => {
+            let kinds = widgets_for(b, &app.visible);
+            let cols = cols_for(b, kinds.len());
+            (kinds, cols)
+        }
     };
+    // Focus must sit on a widget that is actually drawn (the user may have
+    // hidden the focused one, or the band may have trimmed it).
+    if !kinds.contains(&app.focus) {
+        if let Some(&first) = kinds.first() {
+            app.focus = first;
+        }
+    }
 
     let placed = place(body, &kinds, cols);
     app.rects = FrameRects {
@@ -338,6 +358,7 @@ fn draw_content(f: &mut Frame, app: &mut App) {
     let endpoints = data.endpoints.clone();
     let tools = data.tools.clone();
     let skills = data.skills.clone();
+    let wts_loaded = data.wt_gen > 0;
     drop(data);
 
     for (kind, rect) in &placed {
@@ -346,7 +367,16 @@ fn draw_content(f: &mut Frame, app: &mut App) {
             WidgetKind::Worktrees => {
                 let offset = {
                     let st = app.ui.entry(WidgetKind::Worktrees).or_default();
-                    widgets::worktrees::render(f, *rect, &wts, &theme, focused, b, &mut st.table);
+                    widgets::worktrees::render(
+                        f,
+                        *rect,
+                        &wts,
+                        &theme,
+                        focused,
+                        &mut st.table,
+                        now,
+                        wts_loaded,
+                    );
                     st.table.offset()
                 };
                 if focused {
@@ -365,7 +395,7 @@ fn draw_content(f: &mut Frame, app: &mut App) {
             WidgetKind::Jobs => {
                 let offset = {
                     let st = app.ui.entry(WidgetKind::Jobs).or_default();
-                    widgets::jobs::render(f, *rect, &jobs, &theme, focused, b, &mut st.table, now);
+                    widgets::jobs::render(f, *rect, &jobs, &theme, focused, &mut st.table, now);
                     st.table.offset()
                 };
                 if focused {
@@ -436,7 +466,7 @@ fn draw_content(f: &mut Frame, app: &mut App) {
 fn footer(f: &mut Frame, area: ratatui::layout::Rect, app: &App) {
     let n = { app.data.lock().unwrap().worktrees.len() };
     let line = Line::from(format!(
-        "  {} worktrees · ↑↓←→ move · e expand · r refresh · ? help · q quit",
+        "  {} worktrees · ↑↓←→ move · j/k select · Enter open · e expand · s settings · r refresh · ? help · q quit",
         n
     ));
     f.render_widget(Paragraph::new(line).style(app.theme.dim_style()), area);
@@ -460,6 +490,50 @@ mod tests {
         let s = buffer_text(term.backend().buffer());
         assert!(s.contains("Worktrees"));
         assert!(s.contains("Code"));
+    }
+
+    fn draw(app: &mut App, w: u16, h: u16) -> String {
+        let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+        term.draw(|f| render(f, app)).unwrap();
+        buffer_text(term.backend().buffer())
+    }
+
+    #[test]
+    fn only_configured_widgets_are_drawn_stacked_full_width() {
+        let cfg = crate::config::parse(r#"widgets = ["jobs", "worktrees"]"#);
+        let mut app = App::with_config(Theme::default(), cfg, None);
+        let s = draw(&mut app, 200, 60);
+        assert!(s.contains(" Jobs ") && s.contains(" Worktrees "));
+        for hidden in [
+            " Cost ", " Code ", " Docker ", " Ports ", " Tools ", " Skills ",
+        ] {
+            assert!(!s.contains(hidden), "{hidden:?} should be hidden");
+        }
+        // Jobs on top, Worktrees below, each the full terminal width.
+        let rects = &app.rects.widgets;
+        assert_eq!(rects.len(), 2);
+        assert_eq!((rects[0].0, rects[0].1.width), (WidgetKind::Jobs, 200));
+        assert_eq!((rects[1].0, rects[1].1.width), (WidgetKind::Worktrees, 200));
+        assert!(rects[1].1.y > rects[0].1.y);
+    }
+
+    #[test]
+    fn focus_snaps_to_a_drawn_widget() {
+        let cfg = crate::config::parse(r#"widgets = ["jobs", "worktrees"]"#);
+        let mut app = App::with_config(Theme::default(), cfg, None);
+        app.focus = WidgetKind::Docker; // hidden
+        draw(&mut app, 120, 40);
+        assert_eq!(app.focus, WidgetKind::Jobs);
+    }
+
+    #[test]
+    fn settings_panel_overlays_the_dashboard() {
+        let mut app = App::new(Theme::default());
+        app.open_settings();
+        let s = draw(&mut app, 160, 50);
+        assert!(s.contains(" Settings "));
+        assert!(s.contains("[x] Worktrees"));
+        assert!(s.contains("Only agents from this repo"));
     }
 
     #[test]

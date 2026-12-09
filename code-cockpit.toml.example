@@ -1,10 +1,18 @@
-# claude-cockpit configuration (optional).
+# code-cockpit configuration (optional).
 #
-# Copy to `claude-cockpit.toml` in your repo root, or to
-# `~/.config/claude-cockpit/config.toml`. With no config, the Ports widget
+# Copy to `code-cockpit.toml` in your repo root, or to
+# `~/.config/code-cockpit/config.toml`. (The pre-rename `claude-cockpit.toml`
+# and `~/.config/claude-cockpit/config.toml` are still read as fallbacks.)
+# With no config, the Ports widget
 # auto-discovers ports from docker-compose / Dockerfile files in the repo
 # (falling back to live TCP listeners), and the Processes widget monitors a
 # built-in dev-tool set (claude, node, python, cargo, rustc, …).
+
+# Which widgets to show, in display + Tab order. Omit to show them all. You can
+# also set this (and everything in [agents] / [worktrees]) from inside the
+# cockpit: press `s`. Names: worktrees, jobs, cost, rate, code, docker, ports,
+# tools, skills. Collectors for hidden widgets don't run at all.
+# widgets = ["jobs", "worktrees"]
 
 # Auto-discover endpoints from docker-compose / Dockerfile port mappings in the
 # repo, in addition to any [[endpoints]] below. Set to false to use only the
@@ -34,3 +42,15 @@ port  = 8000
 plan           = "max5x"   # pro | max5x | max20x  -> 5h prompt cap (~20 / 100 / 400)
 # prompts_5h   = 100       # explicit 5h prompt cap (overrides `plan`)
 output_per_min = 100000    # output tokens per minute (OTPM) — tightest API limit
+
+# What the Jobs widget lists.
+[agents]
+repo_only           = false  # hide background agents that belong to other repos
+interactive         = true   # also list interactive `claude` sessions open in this repo
+codex               = true   # also list OpenAI Codex sessions (~/.codex/sessions)
+orphan_rows         = true   # add a "no agent" row for each worktree nothing is working on
+hide_finished_hours = 0      # drop done/failed/stopped agents after N hours (0 = never)
+
+# How the Worktrees widget classifies a worktree's stage.
+[worktrees]
+stale_days = 3               # unmerged work with no live agent is "stale" after N quiet days

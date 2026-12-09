@@ -34,15 +34,57 @@ impl WidgetKind {
             WidgetKind::Repo => "Skills",
         }
     }
+    /// Stable config slug (the name used in `widgets = [...]`). Follows the
+    /// *displayed* title, not the historical variant name.
+    pub fn key(self) -> &'static str {
+        match self {
+            WidgetKind::Worktrees => "worktrees",
+            WidgetKind::Jobs => "jobs",
+            WidgetKind::Cost => "cost",
+            WidgetKind::Activity => "rate",
+            WidgetKind::Code => "code",
+            WidgetKind::Docker => "docker",
+            WidgetKind::Ports => "ports",
+            WidgetKind::Procs => "tools",
+            WidgetKind::Repo => "skills",
+        }
+    }
+    /// Parse a config slug (case-insensitive; accepts the variant-name aliases).
+    pub fn from_key(s: &str) -> Option<WidgetKind> {
+        Some(match s.trim().to_lowercase().as_str() {
+            "worktrees" | "worktree" => WidgetKind::Worktrees,
+            "jobs" | "agents" => WidgetKind::Jobs,
+            "cost" => WidgetKind::Cost,
+            "rate" | "activity" => WidgetKind::Activity,
+            "code" => WidgetKind::Code,
+            "docker" => WidgetKind::Docker,
+            "ports" => WidgetKind::Ports,
+            "tools" | "procs" => WidgetKind::Procs,
+            "skills" | "repo" => WidgetKind::Repo,
+            _ => return None,
+        })
+    }
+    /// Step focus through `list` (the widgets actually on screen), wrapping.
+    /// A `cur` that isn't in the list lands on the first entry.
+    pub fn step(list: &[WidgetKind], cur: WidgetKind, forward: bool) -> WidgetKind {
+        if list.is_empty() {
+            return cur;
+        }
+        let Some(i) = list.iter().position(|&k| k == cur) else {
+            return list[0];
+        };
+        let n = list.len();
+        list[if forward {
+            (i + 1) % n
+        } else {
+            (i + n - 1) % n
+        }]
+    }
     pub fn next(self) -> WidgetKind {
-        let all = WidgetKind::all();
-        let i = all.iter().position(|&k| k == self).unwrap_or(0);
-        all[(i + 1) % all.len()]
+        WidgetKind::step(WidgetKind::all(), self, true)
     }
     pub fn prev(self) -> WidgetKind {
-        let all = WidgetKind::all();
-        let i = all.iter().position(|&k| k == self).unwrap_or(0);
-        all[(i + all.len() - 1) % all.len()]
+        WidgetKind::step(WidgetKind::all(), self, false)
     }
 }
 
@@ -58,6 +100,24 @@ mod tests {
             k = k.next();
         }
         assert_eq!(k, WidgetKind::Worktrees);
+    }
+    #[test]
+    fn keys_round_trip_and_aliases() {
+        for &k in WidgetKind::all() {
+            assert_eq!(WidgetKind::from_key(k.key()), Some(k));
+        }
+        assert_eq!(WidgetKind::from_key(" Agents "), Some(WidgetKind::Jobs));
+        assert_eq!(WidgetKind::from_key("nope"), None);
+    }
+    #[test]
+    fn step_cycles_only_the_given_list() {
+        use WidgetKind::*;
+        let shown = [Jobs, Worktrees];
+        assert_eq!(WidgetKind::step(&shown, Jobs, true), Worktrees);
+        assert_eq!(WidgetKind::step(&shown, Worktrees, true), Jobs);
+        assert_eq!(WidgetKind::step(&shown, Jobs, false), Worktrees);
+        // Focus on a hidden widget snaps to the first visible one.
+        assert_eq!(WidgetKind::step(&shown, Cost, true), Jobs);
     }
     #[test]
     fn titles_present() {

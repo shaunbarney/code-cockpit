@@ -8,8 +8,7 @@ pub struct Theme {
     pub warn: Color,
     pub err: Color,
     pub dim: Color,
-    // reserved: explicit default foreground for future widgets that need it over Color::Reset.
-    #[allow(dead_code)]
+    /// The terminal's default foreground.
     pub fg: Color,
     pub focus_border: Color,
 }
@@ -32,6 +31,32 @@ impl Theme {
     }
     pub fn dim_style(&self) -> Style {
         Style::new().fg(self.dim)
+    }
+    /// Colour for an agent's stage: yellow wants you, green is running,
+    /// red failed, grey is over.
+    pub fn agent(&self, s: crate::collect::jobs::AgentStage) -> Color {
+        use crate::collect::jobs::AgentStage::*;
+        match s {
+            NeedsYou => self.warn,
+            Working => self.ok,
+            Idle => self.accent,
+            Failed => self.err,
+            Done | Stopped | NoAgent => self.dim,
+        }
+    }
+    /// Colour for a worktree's stage. Red is reserved for *stale* — unmerged
+    /// work nobody is on — because that's the one to go and deal with; merged
+    /// and empty worktrees are merely grey.
+    pub fn stage(&self, s: crate::collect::git::Stage) -> Color {
+        use crate::collect::git::Stage::*;
+        match s {
+            NeedsYou => self.warn,
+            Working => self.ok,
+            Review => self.accent,
+            Parked => self.fg,
+            Stale => self.err,
+            Merged | Empty => self.dim,
+        }
     }
 }
 

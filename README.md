@@ -1,24 +1,26 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/shaunbarney/claude-cockpit/main/assets/logo.png" alt="claude-cockpit" width="320">
+  <img src="https://raw.githubusercontent.com/shaunbarney/code-cockpit/main/assets/logo.png" alt="code-cockpit" width="320">
 </p>
 
-<h1 align="center">claude-cockpit</h1>
+<h1 align="center">code-cockpit</h1>
 
 <p align="center">
-  A live, read-only terminal dashboard for <strong>Claude Code</strong> and your dev environment —
-  git worktrees, background agents, token/USD cost, rate-limit proximity, Docker, dev endpoints, code stats, and tool &amp; skill usage in one responsive TUI.
+  A live, read-only terminal dashboard for your coding agents — <strong>Claude Code</strong> and <strong>OpenAI Codex</strong> side by side —
+  and the dev environment they work in: git worktrees, which agent is on each and what stage it's at, token/USD cost, rate-limit proximity, Docker, dev endpoints, code stats, and tool &amp; skill usage in one responsive TUI.
 </p>
 
 <p align="center">
-  <a href="https://github.com/shaunbarney/claude-cockpit/actions/workflows/ci.yml"><img src="https://github.com/shaunbarney/claude-cockpit/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="https://crates.io/crates/claude-cockpit"><img src="https://img.shields.io/crates/v/claude-cockpit?logo=rust&color=2e5ee8" alt="crates.io"></a>
-  <a href="https://docs.rs/claude-cockpit"><img src="https://img.shields.io/docsrs/claude-cockpit?logo=docsdotrs" alt="docs.rs"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/crates/l/claude-cockpit?color=blue" alt="License: MIT"></a>
+  <a href="https://github.com/shaunbarney/code-cockpit/actions/workflows/ci.yml"><img src="https://github.com/shaunbarney/code-cockpit/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://crates.io/crates/code-cockpit"><img src="https://img.shields.io/crates/v/code-cockpit?logo=rust&color=2e5ee8" alt="crates.io"></a>
+  <a href="https://docs.rs/code-cockpit"><img src="https://img.shields.io/docsrs/code-cockpit?logo=docsdotrs" alt="docs.rs"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/crates/l/code-cockpit?color=blue" alt="License: MIT"></a>
 </p>
 
 ---
 
-`claude-cockpit` is a single, fast Rust TUI that answers "what's going on?" across everything you run while developing with Claude Code. It reads only local files (`~/.claude/…` and files in your repo) and standard CLIs (`git`, `docker`, `lsof`) — no network required for the core, no daemon, no telemetry.
+`code-cockpit` is a single, fast Rust TUI that answers "what's going on?" when you have many coding agents working at once: which worktrees are live, which agent — Claude Code or Codex — is on each, what model it's using, what it's doing, and whether it's waiting on you. It reads only local files (`~/.claude/…`, `~/.codex/…` and files in your repo) and standard CLIs (`git`, `docker`, `lsof`, `claude`) — no network required for the core, no daemon, no telemetry.
+
+> **Formerly `claude-cockpit`.** It was renamed once it stopped being Claude-only. Existing `claude-cockpit.toml` / `~/.config/claude-cockpit/config.toml` files are still read, as fallbacks after the new `code-cockpit` names.
 
 The layout reflows to your terminal: a multi-column grid on a wide screen, a single column on a narrow one, and a "resize me" guard when there's truly no room. Drive it with the keyboard or the mouse.
 
@@ -26,8 +28,8 @@ The layout reflows to your terminal: a multi-column grid on a wide screen, a sin
 
 | Widget | What it shows |
 |--------|---------------|
-| **Worktrees** | Every git worktree ranked ahead → dirty → clean, with committed/uncommitted churn and age. Drill in for the owning Claude job, changed files, an in-app diff, recent commits, and a merge-readiness verdict. |
-| **Jobs** | Live Claude Code background agents from `~/.claude/jobs/*/state.json` — state, tempo, in-flight tasks, intent, age, stuck-detection. Worktrees with no owning job show as `no agent` rows, so every worktree is accounted for. Drill in for the job's `timeline.jsonl` event feed. |
+| **Worktrees** | Every git worktree with the **stage** it's at — `needs you` · `working` · `review` · `parked` · `stale` · `merged` · `empty` — the **agent** on it, its branch, ahead/dirty counts and churn, and when anything last happened there (commit, uncommitted edit, or agent heartbeat). Sorted so what needs you is on top and dead worktrees sink to the bottom. Drill in for the owning agent, changed files, an in-app diff, recent commits, and a merge-readiness verdict. |
+| **Jobs** | Every coding agent in one list — Claude Code background agents and interactive sessions, and OpenAI Codex sessions — with its stage, the **model** it's on (`opus 5.5`, `gpt-6-astra`, …), the worktree it's in, what it's doing right now (or what it **needs from you**), its PRs, when it started and when it was last active. Agents that need you sort first. Drill in for the agent's event timeline (Claude's `timeline.jsonl`, or the Codex conversation). |
 | **Cost** | Total / today / per-model token totals and **USD cost** from your transcripts (deduped by `message.id`), with a braille spend-trend and cache-hit %. Drill in for a per-day and per-model breakdown. |
 | **Rate** | Rate-limit proximity: a rolling **5-hour prompt** gauge (the unit the Claude Code subscription limit actually uses) vs your plan cap, an **OTPM** output-tokens-per-minute burn gauge, a reset countdown, and a token-rate sparkline. Set `plan` in config for a true %; otherwise it auto-scales to your busiest observed window. |
 | **Code** | Total lines by language (code + comments + blanks, à la `wc -l`; via `tokei`), counted over **git-tracked files only** (`git ls-files`) — so gitignored paths, build output, and sibling worktrees don't inflate it. Per-language icons, colours, and a size bar. |
@@ -36,39 +38,65 @@ The layout reflows to your terminal: a multi-column grid on a wide screen, a sin
 | **Tools** | Most-used tools across your recent sessions (Bash, Edit, Read, Grep, MCP tools…) over the last 7 days, with usage counts and bars — parsed from `tool_use` blocks in the transcripts. |
 | **Skills** | Your Claude Code skills — personal (`~/.claude/skills`), project, and plugin — ranked by how often you've actually invoked them, with source tag and a usage bar. Drill into a skill for its source, path, usage, and full description. |
 
+### Worktree stages
+
+The Worktrees widget answers "is anything still happening here, or is this dead?" by combining git state with the agents attached to each worktree:
+
+| Stage | Meaning |
+|-------|---------|
+| `needs you` | An agent on this worktree is blocked on you — a question, a permission prompt, a decision. |
+| `working` | An agent is actively working here. |
+| `review` | An agent finished (or is sitting idle) and left unmerged work behind — your move. |
+| `parked` | Unmerged work with no agent on it, touched recently. |
+| `stale` | Unmerged work with no live agent, untouched for `stale_days` (default 3). Probably dead — go look. |
+| `merged` | Nothing uncommitted, and everything on the branch is already in `origin/main` (or `main`). This catches squash- and rebase-merges, whose commits still count as "ahead". Safe to remove. |
+| `empty` | No commits and no changes. |
+
+An agent is matched to its worktree by, in order: the worktree it recorded, the directory its live process is in (for Codex, the directory of its latest turn), the directory its transcript was written from, and finally an unambiguous name match.
+
+### Supported agents
+
+| Agent | Where it's read from | Stages |
+|-------|----------------------|--------|
+| **Claude Code** — background (`claude --bg`) | `~/.claude/jobs/*/state.json`, live status from `claude agents --json` | needs you · working · done · failed · stopped |
+| **Claude Code** — interactive | `claude agents --json` (sessions inside this repo) | needs you · working · idle |
+| **OpenAI Codex CLI** | `~/.codex/sessions/**/rollout-*.jsonl` (or `$CODEX_HOME`), thread names from `session_index.jsonl`, open sessions via `lsof` | working · idle (open, between turns) · done · stopped (killed mid-turn) |
+
+Codex sessions are listed while open, and for 7 days after their last activity. Codex sub-agent threads are folded into the session that spawned them. Turn Codex off with `codex = false` under `[agents]`, or from the settings panel.
+
 ## Install
 
 With a recent Rust toolchain (`rustup`):
 
 ```bash
 # from crates.io (after the first published release)
-cargo install claude-cockpit
+cargo install code-cockpit
 
 # straight from git (works today)
-cargo install --git https://github.com/shaunbarney/claude-cockpit
+cargo install --git https://github.com/shaunbarney/code-cockpit
 
 # or from a local clone
-git clone https://github.com/shaunbarney/claude-cockpit
-cd claude-cockpit
+git clone https://github.com/shaunbarney/code-cockpit
+cd code-cockpit
 cargo install --path .
 ```
 
 Then, from inside any git repository:
 
 ```bash
-claude-cockpit
+code-cockpit
 ```
 
 ## Usage
 
 ```
-claude-cockpit                 # launch the interactive cockpit (default)
-claude-cockpit --tui           # force the interactive cockpit explicitly
-claude-cockpit --worktrees     # one-shot: print the worktrees table and exit
-claude-cockpit --code          # one-shot: worktrees + repo lines, stacked
-claude-cockpit --watch         # one-shot render, refreshed in place
-claude-cockpit --watch --interval 5   # …refreshing every 5s (default 10)
-claude-cockpit --help
+code-cockpit                 # launch the interactive cockpit (default)
+code-cockpit --tui           # force the interactive cockpit explicitly
+code-cockpit --worktrees     # one-shot: print the worktrees table and exit
+code-cockpit --code          # one-shot: worktrees + repo lines, stacked
+code-cockpit --watch         # one-shot render, refreshed in place
+code-cockpit --watch --interval 5   # …refreshing every 5s (default 10)
+code-cockpit --help
 ```
 
 ### Keys
@@ -79,6 +107,7 @@ claude-cockpit --help
 | `↑` `↓` / `j` `k` | Select a row, or scroll inside a detail/diff view |
 | `Enter` / click | Drill into the focused row/widget (worktree · job · container · cost · ports · repo) |
 | `e` | Expand the focused widget to full screen |
+| `s` / `,` | Open **settings** — choose which widgets show, their order, and what Jobs/Worktrees list |
 | `r` | Refresh now |
 | `?` | Toggle the help overlay |
 | `Esc` | Back out of a detail view / close help |
@@ -86,15 +115,45 @@ claude-cockpit --help
 
 The mouse works too — click a widget to focus it, click a row to select it, and scroll to move the selection or a diff.
 
+## Settings
+
+Press `s` to open the settings panel. Every change applies immediately and is saved to your config file (the one that was loaded, else `~/.config/code-cockpit/config.toml`), leaving the rest of the file — comments included — untouched.
+
+- **Widgets** — `space` shows or hides a widget; `J` / `K` move it down / up. The order is the on-screen order and the `Tab` order. One or two widgets stack full-width; three or four form a 2-wide grid. Hidden widgets cost nothing: their collectors don't run (no `docker`, `tokei`, port probes, or transcript scans for widgets you've switched off).
+- **Agents** — limit Jobs to this repo's agents, include or drop interactive Claude sessions and Codex sessions, add a `no agent` row for each unowned worktree, and auto-hide finished agents after a while.
+- **Worktrees** — how many days of silence make unattended work `stale`.
+
+A focused "which agent is on which worktree" dashboard is just:
+
+```toml
+widgets = ["jobs", "worktrees"]
+```
+
 ## Configuration
 
-`claude-cockpit` works with zero config. The **Ports** widget populates itself in this order:
+`code-cockpit` works with zero config. The **Ports** widget populates itself in this order:
 
 1. Any explicit `[[endpoints]]` from your config.
 2. **Auto-discovered docker ports** — it scans the repo (bounded depth, skipping `node_modules`/`target`/`vendor`/…) for `docker-compose.yml` / `compose.yaml` (published host ports, short *and* long syntax) and `Dockerfile`s (`EXPOSE`), labelling each by its service or directory.
 3. If both are empty, live local TCP listeners via `lsof`.
 
-To pin endpoints, set rate-limit caps, or turn docker discovery off, drop a `claude-cockpit.toml` in the repo root, or `~/.config/claude-cockpit/config.toml`:
+To pin endpoints, set rate-limit caps, or turn docker discovery off, drop a `code-cockpit.toml` in the repo root, or `~/.config/code-cockpit/config.toml`:
+
+```toml
+# Widgets to show, in display + Tab order. Omit to show them all.
+# Names: worktrees, jobs, cost, rate, code, docker, ports, tools, skills.
+widgets = ["jobs", "worktrees"]
+
+[agents]
+repo_only           = false  # hide background agents that belong to other repos
+interactive         = true   # also list interactive Claude sessions open in this repo
+codex               = true   # also list OpenAI Codex sessions
+orphan_rows         = true   # add a "no agent" Jobs row for each unowned worktree
+hide_finished_hours = 0      # drop finished agents after N hours (0 = never)
+
+[worktrees]
+stale_days = 3               # unattended, unmerged work is "stale" after N days
+```
 
 ```toml
 # Auto-discover endpoints from docker-compose / Dockerfile port mappings
@@ -121,13 +180,13 @@ plan           = "max5x"   # pro | max5x | max20x  → 5h prompt cap (~20/100/40
 output_per_min = 100000    # output tokens/min (OTPM) — the tightest API limit
 ```
 
-See [`claude-cockpit.toml.example`](claude-cockpit.toml.example).
+See [`code-cockpit.toml.example`](code-cockpit.toml.example).
 
 ## Data sources
 
 Everything is read locally and best-effort — a missing tool or file just yields an empty widget, never a crash:
 
-- **Jobs** — `~/.claude/jobs/*/state.json`, `~/.claude/jobs/*/timeline.jsonl`
+- **Jobs** — `~/.claude/jobs/*/state.json`, `~/.claude/jobs/*/timeline.jsonl`, plus `claude agents --json` (the CLI's documented session listing) for live process status and interactive sessions; each agent's model comes from the newest assistant message in its session transcript (`~/.claude/projects/…/<session>.jsonl`, tail only). Codex sessions come from their rollout files in `~/.codex/sessions` (read incrementally — only new bytes after the first pass), with `lsof -c codex` telling open sessions from closed ones
 - **Cost** — `~/.claude/projects/**/*.jsonl` (incrementally scanned, cached by mtime). Prices are a vendored Claude table, refreshed from [LiteLLM](https://github.com/BerriAI/litellm) when online and cached to `~/.claude/.cockpit-prices.json`.
 - **Rate** — output-token usage from those same transcripts (OTPM) + prompt timestamps from `~/.claude/history.jsonl` (the rolling 5-hour prompt window)
 - **Code** — [`tokei`](https://github.com/XAMPPRocky/tokei) over `git ls-files` (git-tracked files only)
@@ -137,12 +196,12 @@ Everything is read locally and best-effort — a missing tool or file just yield
 - **Tools** — `tool_use` blocks in `~/.claude/projects/**/*.jsonl` (deduped by `message.id`)
 - **Skills** — `SKILL.md` files in `~/.claude/skills`, `<repo>/.claude/skills`, and `~/.claude/plugins/**/skills`; usage from `Skill` tool-use blocks in the transcripts
 
-> **v1 is read-only.** The cockpit inspects; it never kills a job, stops a container, or touches your branches.
+> **v1 is read-only.** The cockpit inspects; it never kills an agent, stops a container, or touches your branches.
 
 ## Building from source
 
 ```bash
-cargo build --release    # binary at target/release/claude-cockpit
+cargo build --release    # binary at target/release/code-cockpit
 cargo test               # unit + headless render tests
 cargo clippy
 ```

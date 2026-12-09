@@ -31,6 +31,25 @@ pub fn human_duration(secs: u64) -> String {
     }
 }
 
+/// "3m ago" for a past epoch-seconds timestamp, "now" within a few seconds,
+/// and an em-dash when there's no timestamp at all.
+pub fn ago(now: i64, ts: Option<i64>) -> String {
+    match ts {
+        None => "—".to_string(),
+        Some(t) if now - t < 5 => "now".to_string(),
+        Some(t) => format!("{} ago", human_duration((now - t) as u64)),
+    }
+}
+
+/// Truncate `s` to at most `max` chars, ending in `…` if it was cut.
+pub fn ellipsize(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        return s.to_string();
+    }
+    let cut: String = s.chars().take(max.saturating_sub(1)).collect();
+    format!("{cut}…")
+}
+
 /// 12345 -> "12,345".
 pub fn thousands(n: u64) -> String {
     let s = n.to_string();
@@ -48,6 +67,35 @@ pub fn thousands(n: u64) -> String {
 /// Strip a leading "claude-" prefix so model names fit narrow columns.
 pub fn short_model(name: &str) -> String {
     name.strip_prefix("claude-").unwrap_or(name).to_string()
+}
+
+/// Compact, human model name for a table column: `claude-opus-5-5` ->
+/// `opus 5.5`, `claude-3-5-sonnet-20241022` -> `sonnet 3.5`,
+/// `claude-fable-5-2[1m]` -> `fable 5.2`. A bare alias (`opus`) or an id from
+/// another vendor passes through unchanged.
+pub fn model_label(id: &str) -> String {
+    let id = id.trim();
+    let base = id.split('[').next().unwrap_or(id);
+    let Some(rest) = base.strip_prefix("claude-") else {
+        return base.to_string();
+    };
+    let mut family = Vec::new();
+    let mut version = Vec::new();
+    for part in rest.split('-') {
+        let numeric = !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+        match (numeric, part.len()) {
+            // A trailing release date (`20241022`), not a version number.
+            (true, 6..) => {}
+            (true, _) => version.push(part),
+            (false, _) if part != "latest" => family.push(part),
+            _ => {}
+        }
+    }
+    match (family.is_empty(), version.is_empty()) {
+        (true, _) => rest.to_string(),
+        (false, true) => family.join("-"),
+        (false, false) => format!("{} {}", family.join("-"), version.join(".")),
+    }
 }
 
 /// Display string for a job's worktree: branch (sans redundant `worktree-` prefix),
@@ -74,6 +122,17 @@ pub fn worktree_label(branch: Option<&str>, path: Option<&str>) -> String {
 mod tests {
     use super::*;
     #[test]
+    fn model_labels_are_compact() {
+        assert_eq!(model_label("claude-opus-5-5"), "opus 5.5");
+        assert_eq!(model_label("claude-fable-5-2[1m]"), "fable 5.2");
+        assert_eq!(model_label("claude-haiku-5-5-20261001"), "haiku 5.5");
+        assert_eq!(model_label("claude-3-5-sonnet-20241022"), "sonnet 3.5");
+        assert_eq!(model_label("claude-3-opus-latest"), "opus 3");
+        assert_eq!(model_label("opus"), "opus");
+        assert_eq!(model_label("gpt-5"), "gpt-5");
+        assert_eq!(model_label(""), "");
+    }
+    #[test]
     fn bytes_human() {
         assert_eq!(human_bytes(0), "0 B");
         assert_eq!(human_bytes(1536), "1.5 KB");
@@ -84,6 +143,17 @@ mod tests {
         assert_eq!(human_duration(45), "45s");
         assert_eq!(human_duration(90), "1m");
         assert_eq!(human_duration(3 * 3600 + 120), "3h");
+    }
+    #[test]
+    fn ago_and_ellipsize() {
+        assert_eq!(ago(1000, None), "—");
+        assert_eq!(ago(1000, Some(998)), "now");
+        assert_eq!(ago(1000, Some(1010)), "now"); // clock skew never goes negative
+        assert_eq!(ago(1000, Some(880)), "2m ago");
+        assert_eq!(ago(90_000, Some(0)), "1d ago");
+        assert_eq!(ellipsize("short", 10), "short");
+        assert_eq!(ellipsize("a long sentence", 7), "a long…");
+        assert_eq!(ellipsize("añb", 2), "a…"); // counts chars, not bytes
     }
     #[test]
     fn thousands_sep() {
