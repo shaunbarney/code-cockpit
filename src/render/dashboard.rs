@@ -343,7 +343,24 @@ fn draw_content(f: &mut Frame, app: &mut App) {
         }
     }
 
-    let placed = place(body, &kinds, cols);
+    let mut placed = place(body, &kinds, cols);
+    // One column of tables: size each to its rows, so a long list isn't cut
+    // off by an equal split (title bar + header + borders = 4 rows overhead).
+    if cols == 1 && kinds.len() >= 2 {
+        let (jobs, wts) = {
+            let d = app.data.lock().unwrap();
+            (d.jobs.len(), d.worktrees.len())
+        };
+        let wants: Vec<Option<u16>> = kinds
+            .iter()
+            .map(|k| match k {
+                WidgetKind::Jobs => Some(jobs as u16 + 3),
+                WidgetKind::Worktrees => Some(wts as u16 + 3),
+                _ => None,
+            })
+            .collect();
+        placed = crate::layout::place_stacked(body, &kinds, &wants);
+    }
     app.rects = FrameRects {
         widgets: placed.clone(),
         table_inner: None,

@@ -70,6 +70,68 @@ pub fn place(area: Rect, kinds: &[WidgetKind], cols: usize) -> Vec<(WidgetKind, 
     out
 }
 
+/// Stack `kinds` in one column, giving each the height it asks for (`wants`,
+/// in terminal rows; `None` = no preference). When everything fits, the last
+/// widget soaks up the spare room. When it doesn't, the room is shared fairly:
+/// everyone gets up to an equal slice first, and what's left goes to whoever
+/// is still short, so a long table can't starve a short one (or vice versa).
+pub fn place_stacked(
+    area: Rect,
+    kinds: &[WidgetKind],
+    wants: &[Option<u16>],
+) -> Vec<(WidgetKind, Rect)> {
+    const MIN: u16 = 5;
+    let n = kinds.len();
+    if n == 0 {
+        return vec![];
+    }
+    let ask: Vec<u16> = (0..n)
+        .map(|i| {
+            wants
+                .get(i)
+                .copied()
+                .flatten()
+                .unwrap_or(area.height / n as u16)
+        })
+        .map(|h| h.max(MIN))
+        .collect();
+    let mut give = ask.clone();
+    if ask.iter().sum::<u16>() > area.height {
+        let slice = (area.height / n as u16).max(MIN);
+        give = ask.iter().map(|&a| a.min(slice)).collect();
+        let mut spare = area.height.saturating_sub(give.iter().sum());
+        while spare > 0 {
+            // The widget furthest short of what it asked for gets the next row.
+            let Some(i) = (0..n)
+                .filter(|&i| give[i] < ask[i])
+                .max_by_key(|&i| ask[i] - give[i])
+            else {
+                break;
+            };
+            give[i] += 1;
+            spare -= 1;
+        }
+    } else if let Some(last) = give.last_mut() {
+        *last += area.height - ask.iter().sum::<u16>();
+    }
+    let mut y = area.y;
+    kinds
+        .iter()
+        .zip(give)
+        .map(|(&k, h)| {
+            let h = h.min(area.y + area.height - y);
+            let r = Rect {
+                x: area.x,
+                y,
+                width: area.width,
+                height: h,
+            };
+            y += h;
+            (k, r)
+        })
+        .collect()
+}
+
 /// The last frame's hit map for mouse routing.
 #[derive(Default, Clone)]
 pub struct FrameRects {
@@ -132,6 +194,32 @@ mod tests {
         assert_eq!(cols_for(Band::Wide, 4), 2);
         assert_eq!(cols_for(Band::Compact, 4), 1);
     }
+    #[test]
+    fn stacked_tables_get_the_height_their_rows_need() {
+        use WidgetKind::*;
+        let area = Rect {
+            x: 0,
+            y: 0,
+            width: 100,
+            height: 50,
+        };
+        // Plenty of room: each gets what it asked for, the last takes the spare.
+        let p = place_stacked(area, &[Jobs, Worktrees], &[Some(12), Some(10)]);
+        assert_eq!((p[0].1.height, p[1].1.height), (12, 38));
+        assert_eq!(p[1].1.y, 12);
+        // Not enough room: a long table can't starve a short one.
+        let p = place_stacked(area, &[Jobs, Worktrees], &[Some(40), Some(14)]);
+        assert_eq!((p[0].1.height, p[1].1.height), (36, 14));
+        let p = place_stacked(area, &[Jobs, Worktrees], &[Some(40), Some(40)]);
+        assert_eq!((p[0].1.height, p[1].1.height), (25, 25));
+        // Always exactly fills the area, never overlaps.
+        for (a, b) in [(7, 90), (60, 3), (25, 25)] {
+            let p = place_stacked(area, &[Jobs, Worktrees], &[Some(a), Some(b)]);
+            assert_eq!(p[0].1.height + p[1].1.height, 50, "{a} {b}");
+            assert_eq!(p[0].1.y + p[0].1.height, p[1].1.y);
+        }
+    }
+
     #[test]
     fn place_covers_area() {
         let a = r(200, 60);

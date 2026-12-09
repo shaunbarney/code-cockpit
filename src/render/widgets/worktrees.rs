@@ -47,7 +47,7 @@ fn churn(pair: (u32, u32), show: bool, theme: &Theme) -> Span<'static> {
 }
 
 /// `" Worktrees · 1 needs you · 3 working · 3 stale · 1 merged "`.
-fn title(rows: &[Worktree], theme: &Theme) -> Line<'static> {
+fn title(rows: &[Worktree], theme: &Theme, hidden: usize) -> Line<'static> {
     let mut spans = vec![Span::styled(
         " Worktrees ",
         Style::new().add_modifier(Modifier::BOLD),
@@ -75,6 +75,13 @@ fn title(rows: &[Worktree], theme: &Theme) -> Line<'static> {
                 Style::new().fg(theme.stage(stage)),
             ));
         }
+    }
+    if hidden > 0 {
+        spans.push(Span::styled("· ", theme.dim_style()));
+        spans.push(Span::styled(
+            format!("↓ {hidden} more "),
+            Style::new().fg(theme.warn),
+        ));
     }
     Line::from(spans)
 }
@@ -109,7 +116,13 @@ pub fn render(
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .title(title(rows, theme))
+        .title(title(
+            rows,
+            theme,
+            // Rows that don't fit below the fold (borders + header = 3).
+            rows.len()
+                .saturating_sub((area.height as usize).saturating_sub(3)),
+        ))
         .border_style(border_style)
         .padding(Padding::horizontal(1));
 

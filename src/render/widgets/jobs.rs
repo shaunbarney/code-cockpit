@@ -36,7 +36,7 @@ fn tier(inner_w: u16) -> Tier {
 }
 
 /// `" Jobs · 1 needs you · 4 working · 5 done "` — the at-a-glance count.
-fn title(jobs: &[Job], theme: &Theme) -> Line<'static> {
+fn title(jobs: &[Job], theme: &Theme, hidden: usize) -> Line<'static> {
     let mut spans = vec![Span::styled(
         " Jobs ",
         Style::new().add_modifier(Modifier::BOLD),
@@ -63,6 +63,13 @@ fn title(jobs: &[Job], theme: &Theme) -> Line<'static> {
                 Style::new().fg(theme.agent(stage)),
             ));
         }
+    }
+    if hidden > 0 {
+        spans.push(Span::styled("· ", theme.dim_style()));
+        spans.push(Span::styled(
+            format!("↓ {hidden} more "),
+            Style::new().fg(theme.warn),
+        ));
     }
     Line::from(spans)
 }
@@ -94,7 +101,13 @@ pub fn render(
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .title(title(jobs, theme))
+        .title(title(
+            jobs,
+            theme,
+            // Rows that don't fit below the fold (borders + header = 3).
+            jobs.len()
+                .saturating_sub((area.height as usize).saturating_sub(3)),
+        ))
         .border_style(border_style)
         .padding(Padding::horizontal(1));
 
