@@ -540,7 +540,7 @@ pub fn parse_active(json: &str, alive: &dyn Fn(u32) -> bool) -> HashSet<String> 
         .filter(|v| {
             v.get("pid")
                 .and_then(|p| p.as_u64())
-                .map_or(true, |p| alive(p as u32))
+                .is_none_or(|p| alive(p as u32))
         })
         .filter_map(|v| v.get("session_id").and_then(|s| s.as_str()))
         .map(str::to_string)

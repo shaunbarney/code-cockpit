@@ -85,7 +85,7 @@ The Worktrees **Created in** column comes from where each tool puts its worktree
 
 ## Install
 
-With a recent Rust toolchain (`rustup`):
+With Rust 1.88 or newer (`rustup`):
 
 ```bash
 # from crates.io (after the first published release)

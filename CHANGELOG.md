@@ -19,6 +19,18 @@ No release has been cut since 0.1.1; this is everything on `main`.
 - Tables are sized by their rows when stacked, and a `↓ N more` marker shows
   when rows are cut off.
 
+### Security
+
+- Updated dependencies with known advisories (`rustls`, `rustls-webpki`,
+  `webpki-roots`, `serde_json`, `url`, `crossbeam-epoch`) and replaced yanked
+  releases (`serde`, `pin-project-lite`). A weekly `cargo audit` now watches
+  for new ones.
+
+### Fixed
+
+- The declared minimum Rust version said 1.74, but the dependencies already
+  needed 1.88. It now says 1.88, and CI builds on exactly that version.
+
 ### Added
 
 - **Agents from three tools in one list**: Claude Code (background jobs and

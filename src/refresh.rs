@@ -196,13 +196,16 @@ pub fn spawn(root: String, data: Arc<Mutex<DashboardData>>, cfg: SharedCfg) -> A
         // several seconds on a slow network, and the tables shouldn't sit
         // empty behind it.
         gather_all(&root2, &data2, &cfg2);
-        let mut tick: u32 = 0;
+        // Ticks left before the next fetch: it runs on the first tick, then
+        // every 6th.
+        let mut until_fetch: u32 = 0;
         while !s.load(Ordering::Relaxed) {
-            if tick % 6 == 0 {
+            if until_fetch == 0 {
                 git::fetch_origin(&root2);
+                until_fetch = 6;
             }
+            until_fetch -= 1;
             gather_all(&root2, &data2, &cfg2);
-            tick = tick.wrapping_add(1);
             // Sleep in 100 ms slices so the stop flag is checked promptly.
             for _ in 0..100 {
                 if s.load(Ordering::Relaxed) {
@@ -225,7 +228,7 @@ pub fn spawn(root: String, data: Arc<Mutex<DashboardData>>, cfg: SharedCfg) -> A
         while !s.load(Ordering::Relaxed) {
             let on = { cfg3.lock().unwrap().enabled_widgets() };
             if on.contains(&WidgetKind::Jobs) || on.contains(&WidgetKind::Worktrees) {
-                if tick % 3 == 0 {
+                if tick.is_multiple_of(3) {
                     let live = crate::collect::agents::gather_live();
                     data3.lock().unwrap().live = live;
                 }
