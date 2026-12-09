@@ -1,0 +1,30 @@
+name: Feature request
+description: Suggest an improvement, or support for another coding agent
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Good fits: things that make it clearer **which agent is on which worktree and what stage it's at**, support for another coding agent, and better layouts. The cockpit is read-only by design, so ideas that need it to change things (kill, stop, merge) won't fit.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem are you trying to solve?
+      description: Describe the situation, not the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like to see?
+    validations:
+      required: true
+  - type: input
+    id: tool
+    attributes:
+      label: New agent tool? Name and where it keeps its sessions
+      description: "e.g. `~/.toolname/sessions/*.jsonl`. See docs/AGENTS.md for what's needed."
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you've considered

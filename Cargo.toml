@@ -3,7 +3,7 @@ name = "code-cockpit"
 version = "0.1.1"
 edition = "2021"
 rust-version = "1.74"
-description = "A fast, read-only terminal dashboard for your coding agents (Claude Code and OpenAI Codex) — which agent is on which git worktree, its model and stage, plus token/USD spend, rate-limit headroom, Docker, dev endpoints, and tool usage, all from local files with no daemon."
+description = "A fast, read-only terminal dashboard for your coding agents (Claude Code, OpenAI Codex and Grok Build) — which agent is on which git worktree, its model and stage, plus token/USD spend, rate-limit headroom, Docker, dev endpoints, and tool usage, all from local files with no daemon."
 license = "MIT"
 repository = "https://github.com/shaunbarney/code-cockpit"
 homepage = "https://github.com/shaunbarney/code-cockpit"
@@ -11,6 +11,8 @@ readme = "README.md"
 keywords = ["claude", "codex", "agents", "tui", "dashboard"]
 categories = ["command-line-utilities", "development-tools"]
 authors = ["Shaun Barney"]
+# Keep the published crate small: CI, scripts, screenshots and docs stay in git.
+exclude = [".github/", ".editorconfig", "scripts/", "assets/screenshot-*", "docs/", "CLAUDE.md"]
 
 [[bin]]
 name = "code-cockpit"

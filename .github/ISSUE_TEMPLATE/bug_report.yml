@@ -1,0 +1,72 @@
+name: Bug report
+description: Something is wrong, missing, or crashing
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. The cockpit shows the names of your agents, repos and branches, so **check any screenshot or output for anything private** before posting. `code-cockpit --demo` shows safe demo data if you need to illustrate a layout problem.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you expect, and what did you see instead?
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Which part?
+      options:
+        - Jobs (agents list)
+        - Worktrees
+        - A specific agent tool (say which below)
+        - Settings panel
+        - Cost / Rate
+        - Docker / Ports / Code / Tools / Skills
+        - Layout / rendering
+        - Crash or hang
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: tool
+    attributes:
+      label: Agent tool involved (if any)
+      multiple: true
+      options:
+        - Claude Code
+        - OpenAI Codex
+        - Grok Build
+        - None / not sure
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: What were you running, and in which directory?
+      placeholder: |
+        1. Start two agents in ...
+        2. Run `code-cockpit` in ...
+        3. ...
+  - type: input
+    id: version
+    attributes:
+      label: code-cockpit version
+      description: Output of `code-cockpit --version`
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: OS, terminal and size
+      placeholder: macOS 15, Ghostty, 196x50
+  - type: input
+    id: tools
+    attributes:
+      label: Agent tool versions
+      description: e.g. output of `claude --version`, `codex --version`, `grok --version`
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else
+      description: Screenshots (scrubbed of private names), logs, config.

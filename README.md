@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/screenshot-dashboard.png" alt="code-cockpit showing Claude Code, Codex and Grok Build agents in one Jobs list, and every worktree with its stage, agent and the tool it was created in" width="100%">
+  <img src="https://raw.githubusercontent.com/shaunbarney/code-cockpit/main/assets/screenshot-dashboard.png" alt="code-cockpit showing Claude Code, Codex and Grok Build agents in one Jobs list, and every worktree with its stage, agent and the tool it was created in" width="100%">
 </p>
 
 <p align="center"><sub>Try it without any agents running: <code>code-cockpit --demo</code> (the data above is invented).</sub></p>
@@ -33,7 +33,7 @@ The layout reflows to your terminal: a multi-column grid on a wide screen, a sin
 Each agent carries its tool's badge — <code>✻</code> Claude Code, <code>◎</code> Codex, <code>✕</code> Grok Build — and its stage: yellow **needs you**, green **working**, grey **done**. On a narrower terminal, columns drop out in order of importance; who, stage, where and when always stay:
 
 <p align="center">
-  <img src="assets/screenshot-compact.png" alt="code-cockpit in a narrower terminal" width="70%">
+  <img src="https://raw.githubusercontent.com/shaunbarney/code-cockpit/main/assets/screenshot-compact.png" alt="code-cockpit in a narrower terminal" width="70%">
 </p>
 
 ## Widgets
@@ -140,7 +140,7 @@ The mouse works too — click a widget to focus it, click a row to select it, an
 Press `s` to open the settings panel. Every change applies immediately and is saved to your config file (the one that was loaded, else `~/.config/code-cockpit/config.toml`), leaving the rest of the file — comments included — untouched.
 
 <p align="center">
-  <img src="assets/screenshot-settings.png" alt="The settings panel: which widgets show and in what order, which agents are listed, and when work counts as stale" width="100%">
+  <img src="https://raw.githubusercontent.com/shaunbarney/code-cockpit/main/assets/screenshot-settings.png" alt="The settings panel: which widgets show and in what order, which agents are listed, and when work counts as stale" width="100%">
 </p>
 
 - **Widgets** — `space` shows or hides a widget; `J` / `K` move it down / up. The order is the on-screen order and the `Tab` order. One or two widgets stack full-width; three or four form a 2-wide grid. Hidden widgets cost nothing: their collectors don't run (no `docker`, `tokei`, port probes, or transcript scans for widgets you've switched off).
@@ -223,6 +223,10 @@ Everything is read locally and best-effort — a missing tool or file just yield
 
 > **v1 is read-only.** The cockpit inspects; it never kills an agent, stops a container, or touches your branches.
 
+## Documentation
+
+The full docs are in [`docs/`](docs/README.md): [configuration](docs/CONFIGURATION.md), [how each agent is read](docs/AGENTS.md) (stages, "needs you", worktree matching, adding another tool), [architecture](docs/ARCHITECTURE.md), [development](docs/DEVELOPMENT.md) and [releasing](docs/RELEASING.md). Changes are listed in the [changelog](CHANGELOG.md).
+
 ## Building from source
 
 ```bash
@@ -230,6 +234,12 @@ cargo build --release    # binary at target/release/code-cockpit
 cargo test               # unit + headless render tests
 cargo clippy
 ```
+
+## Contributing
+
+Contributions are welcome: bug reports, support for another coding agent, and layout fixes especially. Read [CONTRIBUTING.md](CONTRIBUTING.md) first (it's short), and please follow the [code of conduct](CODE_OF_CONDUCT.md). The one rule that shapes everything: the cockpit is **read-only**, so it never kills, stops or changes anything it shows.
+
+To report a security problem, see [SECURITY.md](SECURITY.md); please don't open a public issue for it.
 
 ## Acknowledgements
 
