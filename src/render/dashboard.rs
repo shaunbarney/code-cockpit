@@ -2,7 +2,7 @@
 
 use ratatui::layout::{Alignment, Constraint, Flex, Layout, Rect};
 use ratatui::text::Line;
-use ratatui::widgets::{Block, Borders, Clear, Paragraph};
+use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph};
 use ratatui::Frame;
 
 use crate::app::{App, Detail, View};
@@ -50,6 +50,7 @@ fn draw_help(f: &mut Frame, area: Rect, theme: &Theme) {
 
     let block = Block::default()
         .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
         .title(" Keys ")
         .border_style(ratatui::style::Style::new().fg(theme.accent));
 
@@ -383,8 +384,12 @@ fn draw_content(f: &mut Frame, app: &mut App) {
                     st.table.offset()
                 };
                 if focused {
-                    app.rects.table_inner =
-                        Some(Block::default().borders(Borders::ALL).inner(*rect));
+                    app.rects.table_inner = Some(
+                        Block::default()
+                            .borders(Borders::ALL)
+                            .border_type(BorderType::Rounded)
+                            .inner(*rect),
+                    );
                     // Fix-7 note: table_offset reflects the PREVIOUS frame's offset (set here,
                     // before render_stateful_widget advances it), so a click in the same frame
                     // as a scroll resolves against last frame's offset and self-corrects next draw.
@@ -402,8 +407,12 @@ fn draw_content(f: &mut Frame, app: &mut App) {
                     st.table.offset()
                 };
                 if focused {
-                    app.rects.table_inner =
-                        Some(Block::default().borders(Borders::ALL).inner(*rect));
+                    app.rects.table_inner = Some(
+                        Block::default()
+                            .borders(Borders::ALL)
+                            .border_type(BorderType::Rounded)
+                            .inner(*rect),
+                    );
                     app.rects.table_offset = offset;
                 }
             }
@@ -428,8 +437,12 @@ fn draw_content(f: &mut Frame, app: &mut App) {
                     st.table.offset()
                 };
                 if focused {
-                    app.rects.table_inner =
-                        Some(Block::default().borders(Borders::ALL).inner(*rect));
+                    app.rects.table_inner = Some(
+                        Block::default()
+                            .borders(Borders::ALL)
+                            .border_type(BorderType::Rounded)
+                            .inner(*rect),
+                    );
                     app.rects.table_offset = offset;
                 }
             }
@@ -440,8 +453,12 @@ fn draw_content(f: &mut Frame, app: &mut App) {
                     st.table.offset()
                 };
                 if focused {
-                    app.rects.table_inner =
-                        Some(Block::default().borders(Borders::ALL).inner(*rect));
+                    app.rects.table_inner = Some(
+                        Block::default()
+                            .borders(Borders::ALL)
+                            .border_type(BorderType::Rounded)
+                            .inner(*rect),
+                    );
                     app.rects.table_offset = offset;
                 }
             }
@@ -455,8 +472,12 @@ fn draw_content(f: &mut Frame, app: &mut App) {
                     st.table.offset()
                 };
                 if focused {
-                    app.rects.table_inner =
-                        Some(Block::default().borders(Borders::ALL).inner(*rect));
+                    app.rects.table_inner = Some(
+                        Block::default()
+                            .borders(Borders::ALL)
+                            .border_type(BorderType::Rounded)
+                            .inner(*rect),
+                    );
                     app.rects.table_offset = offset;
                 }
             }
@@ -467,12 +488,37 @@ fn draw_content(f: &mut Frame, app: &mut App) {
 }
 
 fn footer(f: &mut Frame, area: ratatui::layout::Rect, app: &App) {
+    use ratatui::style::Style;
+    use ratatui::text::Span;
     let n = { app.data.lock().unwrap().worktrees.len() };
-    let line = Line::from(format!(
-        "  {} worktrees · ↑↓←→ move · j/k select · Enter open · e expand · s settings · r refresh · ? help · q quit",
-        n
-    ));
-    f.render_widget(Paragraph::new(line).style(app.theme.dim_style()), area);
+    let t = &app.theme;
+    let key = |k: &'static str| Span::styled(k, Style::new().fg(t.accent));
+    let say = |s: &'static str| Span::styled(s, t.dim_style());
+    let mut spans = vec![Span::styled(format!("  {n} worktrees   "), t.dim_style())];
+    for (k, what) in [
+        ("↑↓", " select  "),
+        ("⏎", " open  "),
+        ("tab", " focus  "),
+        ("e", " expand  "),
+        ("s", " settings  "),
+        ("?", " help  "),
+        ("q", " quit"),
+    ] {
+        spans.push(key(k));
+        spans.push(say(what));
+    }
+    // The badge legend, right after the keys.
+    spans.push(say("    "));
+    for (tool, name) in [
+        (crate::collect::jobs::Tool::Claude, " Claude  "),
+        (crate::collect::jobs::Tool::Codex, " Codex  "),
+        (crate::collect::jobs::Tool::Grok, " Grok"),
+    ] {
+        let (glyph, color) = t.tool_badge(tool);
+        spans.push(Span::styled(glyph, Style::new().fg(color)));
+        spans.push(say(name));
+    }
+    f.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
 #[cfg(test)]

@@ -4,7 +4,7 @@
 use ratatui::layout::{Constraint, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
-use ratatui::widgets::{Block, Borders, Cell, Row, Table};
+use ratatui::widgets::{Block, BorderType, Borders, Cell, Row, Table};
 use ratatui::Frame;
 
 use crate::collect::loc::LocRow;
@@ -91,6 +91,7 @@ pub fn render(f: &mut Frame, area: Rect, rows: &[LocRow], theme: &Theme, focused
 
     let block = Block::default()
         .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
         .title(" Code ")
         .border_style(border_style);
 

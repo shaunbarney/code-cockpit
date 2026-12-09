@@ -9,6 +9,7 @@
 pub mod app;
 pub mod collect;
 pub mod config;
+pub mod demo;
 pub mod event;
 pub mod graph;
 pub mod layout;

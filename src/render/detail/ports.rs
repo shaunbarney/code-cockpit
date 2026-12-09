@@ -3,7 +3,7 @@
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span, Text};
-use ratatui::widgets::{Block, Borders, Paragraph};
+use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 use ratatui::Frame;
 
 use crate::collect::ports::Endpoint;
@@ -46,6 +46,7 @@ pub fn render(f: &mut Frame, area: Rect, ep: &Endpoint, theme: &Theme) {
 
     let block = Block::default()
         .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
         .title(format!(" Port · {} ", ep.label))
         .title_style(theme.title());
     f.render_widget(Paragraph::new(Text::from(lines)).block(block), area);

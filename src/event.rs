@@ -13,7 +13,7 @@ use ratatui::crossterm::event::{
 };
 use ratatui::crossterm::execute;
 use ratatui::layout::{Position, Rect};
-use ratatui::widgets::{Block, Borders};
+use ratatui::widgets::{Block, BorderType, Borders};
 
 use crate::app::{App, Detail, DiffView, View};
 use crate::collect::git_detail::{self, DiffMode};
@@ -487,7 +487,10 @@ fn handle_mouse(app: &mut App, m: MouseEvent, root: &str) {
                     if let Some((_, outer)) =
                         app.rects.widgets.iter().find(|(k, _)| *k == kind).copied()
                     {
-                        let inner = Block::default().borders(Borders::ALL).inner(outer);
+                        let inner = Block::default()
+                            .borders(Borders::ALL)
+                            .border_type(BorderType::Rounded)
+                            .inner(outer);
                         if inner.contains(pos) {
                             let offset = app.ui_offset(kind);
                             if let Some(row) = row_at(inner, offset, pos.y) {
@@ -508,16 +511,29 @@ fn handle_mouse(app: &mut App, m: MouseEvent, root: &str) {
 
 /// Enter alt-screen + mouse capture, run the loop, restore on exit (incl. panic via ratatui hook).
 pub fn run(root: &str) -> io::Result<()> {
+    let (cfg, cfg_path) = crate::config::load_with_path();
+    let app = App::with_config(Theme::default(), cfg, cfg_path);
+    run_app(app, Some(root))
+}
+
+/// The cockpit on built-in demo data (`--demo`): no refresh threads, nothing
+/// read from this machine.
+pub fn run_demo() -> io::Result<()> {
+    run_app(crate::demo::app(chrono::Utc::now().timestamp()), None)
+}
+
+/// Run the UI. With a `root`, background refresh threads keep the data live.
+fn run_app(mut app: App, root: Option<&str>) -> io::Result<()> {
     let mut term = ratatui::init();
     if let Err(e) = execute!(io::stdout(), EnableMouseCapture) {
         ratatui::restore();
         return Err(e);
     }
-    let (cfg, cfg_path) = crate::config::load_with_path();
-    let mut app = App::with_config(Theme::default(), cfg, cfg_path);
-    let stop = refresh::spawn(root.to_string(), app.data.clone(), app.cfg.clone());
-    let res = event_loop(&mut term, &mut app, root);
-    stop.store(true, Ordering::Relaxed);
+    let stop = root.map(|r| refresh::spawn(r.to_string(), app.data.clone(), app.cfg.clone()));
+    let res = event_loop(&mut term, &mut app, root.unwrap_or("."));
+    if let Some(stop) = stop {
+        stop.store(true, Ordering::Relaxed);
+    }
     let _ = execute!(io::stdout(), DisableMouseCapture);
     ratatui::restore();
     res

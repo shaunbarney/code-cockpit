@@ -11,6 +11,10 @@ pub struct Theme {
     /// The terminal's default foreground.
     pub fg: Color,
     pub focus_border: Color,
+    /// Brand-ish colours for each agent tool's badge.
+    pub claude: Color,
+    pub codex: Color,
+    pub grok: Color,
 }
 impl Default for Theme {
     fn default() -> Self {
@@ -22,6 +26,10 @@ impl Default for Theme {
             dim: Color::DarkGray,
             fg: Color::Reset,
             focus_border: Color::Rgb(0x7C, 0x5C, 0xFF),
+            // Claude's clay, a cool blue for Codex, silver for Grok.
+            claude: Color::Rgb(0xD9, 0x77, 0x57),
+            codex: Color::Rgb(0x6C, 0xB6, 0xFF),
+            grok: Color::Rgb(0xC8, 0xC8, 0xD0),
         }
     }
 }
@@ -31,6 +39,28 @@ impl Theme {
     }
     pub fn dim_style(&self) -> Style {
         Style::new().fg(self.dim)
+    }
+    /// Table header rows: quiet, so the data reads first.
+    pub fn header(&self) -> Style {
+        Style::new().fg(self.dim).add_modifier(Modifier::BOLD)
+    }
+    /// A tool's badge glyph and colour: `✻` Claude Code, `◎` Codex, `✕` Grok.
+    pub fn tool_badge(&self, t: crate::collect::jobs::Tool) -> (&'static str, Color) {
+        use crate::collect::jobs::Tool::*;
+        match t {
+            Claude => ("✻", self.claude),
+            Codex => ("◎", self.codex),
+            Grok => ("✕", self.grok),
+        }
+    }
+    /// Badge colour for a "Created in" label (`Cursor` shares Grok's, its successor).
+    pub fn created_in(&self, label: &str) -> Color {
+        match label {
+            "Claude Code" => self.claude,
+            "Codex" => self.codex,
+            "Grok Build" | "Cursor" => self.grok,
+            _ => self.dim,
+        }
     }
     /// Colour for an agent's stage: yellow wants you, green is running,
     /// red failed, grey is over.

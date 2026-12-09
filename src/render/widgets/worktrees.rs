@@ -4,7 +4,9 @@
 use ratatui::layout::{Constraint, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Cell, Paragraph, Row, Table, TableState};
+use ratatui::widgets::{
+    Block, BorderType, Borders, Cell, Padding, Paragraph, Row, Table, TableState,
+};
 use ratatui::Frame;
 
 use crate::collect::git::{RowKind, Stage, Worktree};
@@ -26,8 +28,8 @@ enum Tier {
 
 fn tier(inner_w: u16) -> Tier {
     match inner_w {
-        147.. => Tier::Wide,
-        113..=146 => Tier::Mid,
+        144.. => Tier::Wide,
+        113..=143 => Tier::Mid,
         89..=112 => Tier::Small,
         _ => Tier::Narrow,
     }
@@ -46,7 +48,10 @@ fn churn(pair: (u32, u32), show: bool, theme: &Theme) -> Span<'static> {
 
 /// `" Worktrees · 1 needs you · 3 working · 3 stale · 1 merged "`.
 fn title(rows: &[Worktree], theme: &Theme) -> Line<'static> {
-    let mut spans = vec![Span::raw(" Worktrees ")];
+    let mut spans = vec![Span::styled(
+        " Worktrees ",
+        Style::new().add_modifier(Modifier::BOLD),
+    )];
     let stages = [
         Stage::NeedsYou,
         Stage::Working,
@@ -103,8 +108,10 @@ pub fn render(
     };
     let block = Block::default()
         .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
         .title(title(rows, theme))
-        .border_style(border_style);
+        .border_style(border_style)
+        .padding(Padding::horizontal(1));
 
     if rows.is_empty() {
         f.render_widget(
@@ -122,7 +129,8 @@ pub fn render(
         return;
     }
 
-    let t = tier(area.width.saturating_sub(2));
+    // Borders plus a column of padding on each side.
+    let t = tier(area.width.saturating_sub(4));
     let agent_cap = if t == Tier::Narrow { 14 } else { 20 };
     let agent_w = rows
         .iter()
@@ -142,7 +150,7 @@ pub fn render(
     const NUM: u16 = 5;
     const CHURN: u16 = 11;
     const WHEN: u16 = 8;
-    const CREATED: u16 = 11;
+    const CREATED: u16 = 13;
     // One flexible column soaks up the slack: the branch when there's room to
     // show it, otherwise the worktree name.
     let mut widths = vec![Constraint::Length(DOT)];
@@ -181,7 +189,7 @@ pub fn render(
             _ => 0,
         })
         .sum();
-    let inner_w = area.width.saturating_sub(2);
+    let inner_w = area.width.saturating_sub(4);
     let branch_w = inner_w.saturating_sub(fixed + 2 * (widths.len() as u16 - 1)) as usize;
 
     let body: Vec<Row> = rows
@@ -229,12 +237,18 @@ pub fn render(
                 cells.push(Cell::from(if r.created_in.is_empty() {
                     Span::styled("—", theme.dim_style())
                 } else {
+                    // `✻ Claude Code`, in the tool's colour (faded once dead).
+                    let glyph = match r.created_in.as_str() {
+                        "Claude Code" => "✻",
+                        "Codex" => "◎",
+                        _ => "✕",
+                    };
                     Span::styled(
-                        r.created_in.clone(),
+                        format!("{glyph} {}", r.created_in),
                         if dead {
                             theme.dim_style()
                         } else {
-                            Style::new()
+                            Style::new().fg(theme.created_in(&r.created_in))
                         },
                     )
                 }));
@@ -273,7 +287,7 @@ pub fn render(
         .collect();
 
     let table = Table::new(body, widths)
-        .header(Row::new(header).style(Style::new().add_modifier(Modifier::BOLD)))
+        .header(Row::new(header).style(theme.header()))
         .column_spacing(2)
         .block(block)
         .row_highlight_style(Style::new().add_modifier(Modifier::REVERSED));

@@ -5,7 +5,7 @@
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Gauge, Paragraph, Sparkline};
+use ratatui::widgets::{Block, BorderType, Borders, Gauge, Paragraph, Sparkline};
 use ratatui::Frame;
 
 use crate::collect::usage::{RateStats, UsageTotals};
@@ -68,6 +68,7 @@ pub fn render(
     };
     let block = Block::default()
         .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
         .title(" Rate ")
         .border_style(border_style);
 

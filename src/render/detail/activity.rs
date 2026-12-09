@@ -3,7 +3,7 @@
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span, Text};
-use ratatui::widgets::{Block, Borders, Paragraph};
+use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 use ratatui::Frame;
 
 use crate::collect::usage::UsageTotals;
@@ -59,6 +59,7 @@ pub fn render(
     ];
     let hblock = Block::default()
         .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
         .title(" Rate ")
         .title_style(theme.title());
     f.render_widget(Paragraph::new(Text::from(header)).block(hblock), chunks[0]);
@@ -66,6 +67,7 @@ pub fn render(
     // Body: full daily cadence, newest first, with a simple bar.
     let bblock = Block::default()
         .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
         .title(" Daily prompts ")
         .title_style(theme.title());
     if cadence.is_empty() {

@@ -4,7 +4,7 @@
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span, Text};
-use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
+use ratatui::widgets::{Block, BorderType, Borders, Paragraph, Wrap};
 use ratatui::Frame;
 
 use crate::collect::skills::Skill;
@@ -17,7 +17,12 @@ pub fn render(f: &mut Frame, area: Rect, skill: Option<&Skill>, theme: &Theme, s
         f.render_widget(
             Paragraph::new("skill no longer present — Esc to go back")
                 .style(theme.dim_style())
-                .block(Block::default().borders(Borders::ALL).title(" Skill ")),
+                .block(
+                    Block::default()
+                        .borders(Borders::ALL)
+                        .border_type(BorderType::Rounded)
+                        .title(" Skill "),
+                ),
             area,
         );
         return;
@@ -56,6 +61,7 @@ pub fn render(f: &mut Frame, area: Rect, skill: Option<&Skill>, theme: &Theme, s
         Paragraph::new(header).block(
             Block::default()
                 .borders(Borders::ALL)
+                .border_type(BorderType::Rounded)
                 .title(" Skill ")
                 .title_style(theme.title()),
         ),
@@ -74,6 +80,7 @@ pub fn render(f: &mut Frame, area: Rect, skill: Option<&Skill>, theme: &Theme, s
             .block(
                 Block::default()
                     .borders(Borders::ALL)
+                    .border_type(BorderType::Rounded)
                     .title(" Description ")
                     .title_style(theme.title()),
             ),

@@ -3,7 +3,7 @@
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span, Text};
-use ratatui::widgets::{Block, Borders, Cell, Paragraph, Row, Table, TableState};
+use ratatui::widgets::{Block, BorderType, Borders, Cell, Paragraph, Row, Table, TableState};
 use ratatui::Frame;
 
 use crate::collect::usage::{DayUsage, ModelUsage, UsageTotals};
@@ -59,6 +59,7 @@ fn render_header(f: &mut Frame, area: Rect, t: &UsageTotals, theme: &Theme, toda
     ];
     let block = Block::default()
         .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
         .title(" Cost ")
         .title_style(theme.title());
     f.render_widget(Paragraph::new(Text::from(lines)).block(block), area);
@@ -73,6 +74,7 @@ fn render_models(
 ) {
     let block = Block::default()
         .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
         .title(" Models ")
         .title_style(theme.title());
 
@@ -160,6 +162,7 @@ pub fn render_model(
     ];
     let hblock = Block::default()
         .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
         .title(" Model ")
         .title_style(theme.title());
     f.render_widget(Paragraph::new(Text::from(header)).block(hblock), chunks[0]);
@@ -167,6 +170,7 @@ pub fn render_model(
     let n = days.len();
     let bblock = Block::default()
         .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
         .title(format!(" Daily ({n} days) "))
         .title_style(theme.title());
 

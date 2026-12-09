@@ -4,7 +4,9 @@
 use ratatui::layout::{Constraint, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Cell, Paragraph, Row, Table, TableState};
+use ratatui::widgets::{
+    Block, BorderType, Borders, Cell, Padding, Paragraph, Row, Table, TableState,
+};
 use ratatui::Frame;
 
 use crate::collect::jobs::{AgentStage, Job, JobKind};
@@ -35,7 +37,10 @@ fn tier(inner_w: u16) -> Tier {
 
 /// `" Jobs · 1 needs you · 4 working · 5 done "` — the at-a-glance count.
 fn title(jobs: &[Job], theme: &Theme) -> Line<'static> {
-    let mut spans = vec![Span::raw(" Jobs ")];
+    let mut spans = vec![Span::styled(
+        " Jobs ",
+        Style::new().add_modifier(Modifier::BOLD),
+    )];
     let stages = [
         AgentStage::NeedsYou,
         AgentStage::Working,
@@ -88,8 +93,10 @@ pub fn render(
     };
     let block = Block::default()
         .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
         .title(title(jobs, theme))
-        .border_style(border_style);
+        .border_style(border_style)
+        .padding(Padding::horizontal(1));
 
     if jobs.is_empty() {
         let hint =
@@ -101,7 +108,8 @@ pub fn render(
         return;
     }
 
-    let inner_w = area.width.saturating_sub(2);
+    // Borders plus a column of padding on each side.
+    let inner_w = area.width.saturating_sub(4);
     let t = tier(inner_w);
     let longest = |get: &dyn Fn(&Job) -> usize, lo: usize, hi: usize| {
         jobs.iter().map(get).max().unwrap_or(lo).clamp(lo, hi) as u16
@@ -197,17 +205,13 @@ pub fn render(
             let over = stage.is_finished() || stage == AgentStage::NoAgent;
             let waited = j.updated_at.map(|u| now - u).unwrap_or(0);
 
-            let dot = match j.kind {
-                JobKind::Background => "●",
-                JobKind::Interactive => "◆",
-                JobKind::Orphan => "○",
+            // Which tool the agent is (✻ Claude Code, ◎ Codex, ✕ Grok); the
+            // badge fades once the agent is finished.
+            let (dot, tool_color) = match j.kind {
+                JobKind::Orphan => ("○", theme.dim),
+                _ => theme.tool_badge(j.tool),
             };
-            // `tempo: active` = mid-turn right now: brighten the dot.
-            let dot_color = if stage == AgentStage::Working && j.tempo == "active" {
-                theme.accent
-            } else {
-                color
-            };
+            let dot_color = if over { theme.dim } else { tool_color };
             let name_style = if over {
                 theme.dim_style()
             } else {
@@ -287,7 +291,7 @@ pub fn render(
         .collect();
 
     let table = Table::new(body, widths)
-        .header(Row::new(header).style(Style::new().add_modifier(Modifier::BOLD)))
+        .header(Row::new(header).style(theme.header()))
         .column_spacing(GAP)
         .block(block)
         .row_highlight_style(Style::new().add_modifier(Modifier::REVERSED));
@@ -423,13 +427,23 @@ mod tests {
     }
 
     #[test]
-    fn interactive_and_orphan_rows_are_marked() {
-        let mut live = job("tty", "working");
-        live.kind = JobKind::Interactive;
+    fn each_row_is_badged_with_its_tool() {
+        use crate::collect::jobs::Tool;
+        let mut codex = job("Codexer", "working");
+        codex.tool = Tool::Codex;
+        let mut grok = job("Groker", "working");
+        grok.tool = Tool::Grok;
         let mut orphan = job("left-behind", "no agent");
         orphan.kind = JobKind::Orphan;
-        let s = draw(&[live, orphan], 140, 1_000);
-        assert!(s.contains('◆') && s.contains('○'));
-        assert!(s.contains("no agent"));
+        let s = draw(
+            &[job("Clauder", "working"), codex, grok, orphan],
+            140,
+            1_000,
+        );
+        let row = |name: &str| s.lines().find(|l| l.contains(name)).unwrap().to_string();
+        assert!(row("Clauder").contains('✻'));
+        assert!(row("Codexer").contains('◎'));
+        assert!(row("Groker").contains('✕'));
+        assert!(row("left-behind").contains('○') && s.contains("no agent"));
     }
 }

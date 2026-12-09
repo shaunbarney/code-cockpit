@@ -4,7 +4,7 @@ use ratatui::layout::{Constraint, Layout};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{
-    Block, Borders, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState,
+    Block, BorderType, Borders, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState,
 };
 use ratatui::Frame;
 
@@ -47,6 +47,7 @@ fn render_header(f: &mut Frame, area: ratatui::layout::Rect, job: &Job, theme: &
     );
     let block = Block::default()
         .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
         .title(title)
         .title_style(theme.title());
 
@@ -153,6 +154,7 @@ fn render_timeline(
     let title = format!(" Timeline ({n} events) ");
     let block = Block::default()
         .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
         .title(title)
         .title_style(theme.title());
 

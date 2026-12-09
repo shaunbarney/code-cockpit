@@ -3,7 +3,7 @@
 use ratatui::layout::{Constraint, Layout};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Cell, Paragraph, Row, Table, TableState};
+use ratatui::widgets::{Block, BorderType, Borders, Cell, Paragraph, Row, Table, TableState};
 use ratatui::Frame;
 
 use crate::collect::git_detail::{DiffMode, FileChange, MergeStatus, WorktreeDetail};
@@ -59,6 +59,7 @@ fn render_activity(
     let title = format!(" {} ", detail.name);
     let block = Block::default()
         .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
         .title(title)
         .title_style(theme.title());
     let inner = block.inner(area);
@@ -112,6 +113,7 @@ fn render_files(
 ) {
     let block = Block::default()
         .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
         .title(" Changed files ")
         .title_style(theme.title());
 
@@ -156,6 +158,7 @@ fn render_commits(
 ) {
     let block = Block::default()
         .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
         .title(" Commits ")
         .title_style(theme.title());
 

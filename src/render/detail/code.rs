@@ -3,7 +3,7 @@
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Cell, Paragraph, Row, Table};
+use ratatui::widgets::{Block, BorderType, Borders, Cell, Paragraph, Row, Table};
 use ratatui::Frame;
 
 use crate::collect::loc::{totals, LocRow};
@@ -24,12 +24,14 @@ pub fn render(f: &mut Frame, area: Rect, loc: &[LocRow], theme: &Theme) {
     ]);
     let hblock = Block::default()
         .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
         .title(" Code ")
         .title_style(theme.title());
     f.render_widget(Paragraph::new(header).block(hblock), chunks[0]);
 
     let bblock = Block::default()
         .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
         .title(" Languages ")
         .title_style(theme.title());
     if loc.is_empty() {

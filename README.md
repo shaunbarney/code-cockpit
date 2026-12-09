@@ -16,6 +16,12 @@
   <a href="LICENSE"><img src="https://img.shields.io/crates/l/code-cockpit?color=blue" alt="License: MIT"></a>
 </p>
 
+<p align="center">
+  <img src="assets/screenshot-dashboard.png" alt="code-cockpit showing Claude Code, Codex and Grok Build agents in one Jobs list, and every worktree with its stage, agent and the tool it was created in" width="100%">
+</p>
+
+<p align="center"><sub>Try it without any agents running: <code>code-cockpit --demo</code> (the data above is invented).</sub></p>
+
 ---
 
 `code-cockpit` is a single, fast Rust TUI that answers "what's going on?" when you have many coding agents working at once: which worktrees are live, which agent — Claude Code, Codex or Grok Build — is on each, which tool created each worktree, what model it's using, what it's doing, and whether it's waiting on you. It reads only local files (`~/.claude/…`, `~/.codex/…`, `~/.grok/…` and files in your repo) and standard CLIs (`git`, `docker`, `lsof`, `claude`) — no network required for the core, no daemon, no telemetry.
@@ -23,6 +29,12 @@
 > **Formerly `claude-cockpit`.** It was renamed once it stopped being Claude-only. Existing `claude-cockpit.toml` / `~/.config/claude-cockpit/config.toml` files are still read, as fallbacks after the new `code-cockpit` names.
 
 The layout reflows to your terminal: a multi-column grid on a wide screen, a single column on a narrow one, and a "resize me" guard when there's truly no room. Drive it with the keyboard or the mouse.
+
+Each agent carries its tool's badge — <code>✻</code> Claude Code, <code>◎</code> Codex, <code>✕</code> Grok Build — and its stage: yellow **needs you**, green **working**, grey **done**. On a narrower terminal, columns drop out in order of importance; who, stage, where and when always stay:
+
+<p align="center">
+  <img src="assets/screenshot-compact.png" alt="code-cockpit in a narrower terminal" width="70%">
+</p>
 
 ## Widgets
 
@@ -103,6 +115,7 @@ code-cockpit --worktrees     # one-shot: print the worktrees table and exit
 code-cockpit --code          # one-shot: worktrees + repo lines, stacked
 code-cockpit --watch         # one-shot render, refreshed in place
 code-cockpit --watch --interval 5   # …refreshing every 5s (default 10)
+code-cockpit --demo          # explore on built-in demo data (nothing read from your machine)
 code-cockpit --help
 ```
 
@@ -125,6 +138,10 @@ The mouse works too — click a widget to focus it, click a row to select it, an
 ## Settings
 
 Press `s` to open the settings panel. Every change applies immediately and is saved to your config file (the one that was loaded, else `~/.config/code-cockpit/config.toml`), leaving the rest of the file — comments included — untouched.
+
+<p align="center">
+  <img src="assets/screenshot-settings.png" alt="The settings panel: which widgets show and in what order, which agents are listed, and when work counts as stale" width="100%">
+</p>
 
 - **Widgets** — `space` shows or hides a widget; `J` / `K` move it down / up. The order is the on-screen order and the `Tab` order. One or two widgets stack full-width; three or four form a 2-wide grid. Hidden widgets cost nothing: their collectors don't run (no `docker`, `tokei`, port probes, or transcript scans for widgets you've switched off).
 - **Agents** — limit Jobs to this repo's agents, include or drop interactive Claude sessions, Codex sessions and Grok sessions, add a `no agent` row for each unowned worktree, and auto-hide finished agents after a while.
