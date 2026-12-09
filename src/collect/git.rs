@@ -61,9 +61,24 @@ pub struct AgentRef {
     pub stage: crate::collect::jobs::AgentStage,
 }
 
+/// What a Worktrees row stands for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RowKind {
+    /// A linked worktree of this repo (from `git worktree list`).
+    #[default]
+    Worktree,
+    /// The repo's main checkout, listed while an agent is working in it.
+    Main,
+    /// A checkout outside this repo that an agent is working in.
+    External,
+}
+
 /// One worktree's health snapshot.
 #[derive(Debug, Clone, Default)]
 pub struct Worktree {
+    /// Linked worktree, or a row standing in for the main checkout or an
+    /// outside checkout (those carry no git counts).
+    pub kind: RowKind,
     pub name: String,
     pub path: String,
     pub branch: String,

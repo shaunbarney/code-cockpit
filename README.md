@@ -52,7 +52,9 @@ The Worktrees widget answers "is anything still happening here, or is this dead?
 | `merged` | Nothing uncommitted, and everything on the branch is already in `origin/main` (or `main`). This catches squash- and rebase-merges, whose commits still count as "ahead". Safe to remove. |
 | `empty` | No commits and no changes. |
 
-An agent is matched to its worktree by, in order: the worktree it recorded, the directory its live process is in (for Codex, the directory of its latest turn), the worktree most of its recent file reads, edits and `cd`s land in (Codex and Grok sessions stay rooted where they started even after the agent creates a worktree and works there), the directory its transcript was written from, and finally an unambiguous name match. An agent whose recent work is in a checkout outside this repo shows that checkout as `↗ <folder>`.
+An agent is matched to its worktree by, in order: the worktree it recorded, the directory its live process is in (for Codex, the directory of its latest turn), the worktree most of its recent file reads, edits and `cd`s land in (Codex and Grok sessions stay rooted where they started even after the agent creates a worktree and works there), the directory its transcript was written from, and finally an unambiguous name match. An agent whose recent work is in a checkout outside this repo shows that checkout as `↗ <folder>`. Paths in build-output and cache folders (`target`, `node_modules`, `.venv`, …) don't count.
+
+Every agent at work shows up in Worktrees: besides the repo's worktrees there is a `main` row while an agent is working in the main checkout, and a `↗ <folder>` row for each outside checkout an agent is working in.
 
 ### Supported agents
 
@@ -60,8 +62,10 @@ An agent is matched to its worktree by, in order: the worktree it recorded, the 
 |-------|----------------------|--------|
 | **Claude Code** — background (`claude --bg`) | `~/.claude/jobs/*/state.json`, live status from `claude agents --json` | needs you · working · done · failed · stopped |
 | **Claude Code** — interactive | `claude agents --json` (sessions inside this repo) | needs you · working · idle |
-| **OpenAI Codex CLI** | `~/.codex/sessions/**/rollout-*.jsonl` (or `$CODEX_HOME`), thread names from `session_index.jsonl`, open sessions via `lsof` | working · idle (open, between turns) · done · stopped (killed mid-turn) |
+| **OpenAI Codex CLI** | `~/.codex/sessions/**/rollout-*.jsonl` (or `$CODEX_HOME`), thread names from `session_index.jsonl`, open sessions via `lsof` | needs you · working · idle (open, between turns) · done · stopped (killed mid-turn) |
 | **Grok Build** (xAI; Cursor's agent since the Nov 2026 rename: the `grok` / `agent` CLI) | `~/.grok/sessions/<cwd>/<id>/` (or `$GROK_HOME`): `summary.json` for title, model and last-turn summary, `events.jsonl` for turns and permission prompts, `updates.jsonl` for what it's doing; open sessions from `active_sessions.json` | needs you (unanswered permission) · working · idle · done · failed · stopped |
+
+**Needs you works the same for every tool.** Claude Code records it itself (a blocked job, a session waiting on a prompt). Codex and Grok don't, so an open session is flagged `needs you` when it is waiting on an approval or permission prompt, its last turn ended on a question to you ("Should I…?", "Let me know…"), its turn died (error, interrupted), its model calls gave up (spending or rate limit), or a Grok goal paused itself. The Doing column says which.
 
 Codex and Grok sessions are listed while open, and for 7 days after their last activity. Their sub-agent threads are folded into the session that spawned them, and Grok tabs that were opened but never used are skipped. Turn either off with `codex = false` / `grok = false` under `[agents]`, or from the settings panel.
 

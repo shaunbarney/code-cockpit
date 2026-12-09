@@ -172,9 +172,61 @@ pub fn git_root(path: &str) -> Option<String> {
     found
 }
 
-/// Map touched paths to the checkouts they're in, dropping paths in no checkout.
+/// Folders that hold build output, dependencies or caches. A path in one says
+/// nothing about where an agent is working: agents point `CARGO_TARGET_DIR`
+/// at the main checkout's `target`, clear caches, and so on.
+const NOT_WORK: [&str; 8] = [
+    "target",
+    "node_modules",
+    ".git",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".cargo",
+    ".next",
+];
+
+/// Map touched paths to the checkouts they're in, dropping paths in no
+/// checkout and paths inside build-output or cache folders.
 pub fn checkouts_of(paths: &[String]) -> Vec<String> {
-    paths.iter().filter_map(|p| git_root(p)).collect()
+    paths
+        .iter()
+        .filter(|p| !p.split('/').any(|c| NOT_WORK.contains(&c)))
+        .filter_map(|p| git_root(p))
+        .collect()
+}
+
+/// Pull-request numbers in GitHub PR links (`github.com/o/r/pull/42`) in
+/// `text`, in order of appearance. For tools that don't record their PRs
+/// (Codex, Grok Build), the links they post in their messages.
+pub fn pr_numbers(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(i) = rest.find("/pull/") {
+        let before = &rest[..i];
+        let after = &rest[i + 6..];
+        let n: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if !n.is_empty()
+            && before
+                .rsplit(char::is_whitespace)
+                .next()
+                .unwrap_or("")
+                .contains("github.com")
+        {
+            out.push(n);
+        }
+        rest = after;
+    }
+    out
+}
+
+/// Add `new` PR numbers to `prs`, keeping first-seen order and no repeats.
+pub fn merge_prs(prs: &mut Vec<String>, new: Vec<String>) {
+    for n in new {
+        if !prs.contains(&n) {
+            prs.push(n);
+        }
+    }
 }
 
 /// Compact, human model name for a table column: `claude-opus-5-5` ->
@@ -264,7 +316,22 @@ mod tests {
         );
         assert_eq!(git_root(&format!("{repo}/not/yet/created.rs")), Some(repo));
         assert_eq!(git_root(&s(&base.join("outside.txt"))), None);
+        // Build output and caches in the main checkout don't count as work there.
+        let touched = vec![
+            s(&wt.join("src/lib.rs")),
+            format!("{}/target/debug/incremental", s(&base.join("repo"))),
+            format!("{}/node_modules/x", s(&base.join("repo"))),
+        ];
+        assert_eq!(checkouts_of(&touched), vec![s(&wt)]);
         let _ = std::fs::remove_dir_all(&base);
+    }
+    #[test]
+    fn pr_numbers_come_from_github_pull_links() {
+        let t = "Opened [#12](https://github.com/o/r/pull/12) and https://github.com/o/r/pull/15/files; see also /pull/9 and PR #3.";
+        assert_eq!(pr_numbers(t), vec!["12", "15"]);
+        let mut prs = vec!["12".to_string()];
+        merge_prs(&mut prs, pr_numbers(t));
+        assert_eq!(prs, vec!["12", "15"]);
     }
     #[test]
     fn model_labels_are_compact() {

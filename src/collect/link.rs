@@ -7,7 +7,7 @@
 //! or dead). No IO here, so every rule below is unit-tested.
 
 use crate::collect::agents::LiveSession;
-use crate::collect::git::{AgentRef, Stage, Worktree};
+use crate::collect::git::{AgentRef, RowKind, Stage, Worktree};
 use crate::collect::jobs::{rank_job, AgentStage, Job, JobKind, Tool};
 use crate::util::worktree_label;
 
@@ -177,6 +177,73 @@ fn stage_of(w: &Worktree, stale_secs: i64, now: i64) -> Stage {
     }
 }
 
+/// Rows for the main checkout and for outside checkouts that unfinished agents
+/// are working in (see step 5b of [`link`]).
+fn extra_rows(
+    jobs: &[Job],
+    cfg: &LinkCfg,
+    now: i64,
+    in_repo: &dyn Fn(&str) -> bool,
+) -> Vec<Worktree> {
+    let mut groups: Vec<(RowKind, String, Vec<&Job>)> = Vec::new();
+    for j in jobs.iter().filter(|j| {
+        j.worktree_path.is_none() && j.kind != JobKind::Orphan && !j.stage().is_finished()
+    }) {
+        let (kind, path) = match &j.elsewhere {
+            Some(dir) => (RowKind::External, dir.clone()),
+            None if in_repo(&j.cwd) || in_repo(&j.origin_cwd) => (RowKind::Main, cfg.root.clone()),
+            None => continue,
+        };
+        match groups.iter_mut().find(|g| g.0 == kind && g.1 == path) {
+            Some(g) => g.2.push(j),
+            None => groups.push((kind, path, vec![j])),
+        }
+    }
+    groups
+        .into_iter()
+        .map(|(kind, path, mut mine)| {
+            mine.sort_by_key(|j| rank_job(j));
+            let folder = std::path::Path::new(&path)
+                .file_name()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.clone());
+            let mut w = Worktree {
+                kind,
+                name: match kind {
+                    RowKind::Main => "main".to_string(),
+                    _ => format!("↗ {folder}"),
+                },
+                branch: match kind {
+                    RowKind::Main => "main".to_string(),
+                    _ => String::new(),
+                },
+                created_in: match kind {
+                    // The repo itself wasn't made by an agent tool.
+                    RowKind::Main => String::new(),
+                    _ => created_in(&path, &mine),
+                },
+                path,
+                agents: mine
+                    .iter()
+                    .map(|j| AgentRef {
+                        name: j.name.clone(),
+                        stage: j.stage(),
+                    })
+                    .collect(),
+                last_active: mine.iter().filter_map(|j| j.updated_at).max(),
+                ..Default::default()
+            };
+            // Git counts aren't gathered for these rows, so the stage comes
+            // from the agents alone (never "merged"/"empty").
+            w.stage = stage_of(&w, cfg.stale_secs, now).min(Stage::Parked);
+            if w.stage == Stage::Parked {
+                w.stage = Stage::Review; // an idle agent sits here
+            }
+            w
+        })
+        .collect()
+}
+
 /// Turn an interactive CLI session into a Jobs row.
 fn interactive_job(l: &LiveSession, now: i64) -> Job {
     let busy = l.status.as_deref() == Some("busy");
@@ -222,6 +289,9 @@ pub fn link(
     cfg: &LinkCfg,
     now: i64,
 ) -> (Vec<Job>, Vec<Worktree>) {
+    // Rows this function added on an earlier pass (the fast refresh re-joins
+    // against the last published list) are rebuilt below, never fed back in.
+    wts.retain(|w| w.kind == RowKind::Worktree);
     // The repo's own checkout plus every worktree (which may live outside it).
     let repo_dirs: Vec<String> = std::iter::once(cfg.root.clone())
         .chain(wts.iter().map(|w| w.path.clone()))
@@ -352,6 +422,10 @@ pub fn link(
             .max();
         w.stage = stage_of(w, cfg.stale_secs, now);
     }
+    // 5b. Agents not on one of this repo's worktrees still get a row, so the
+    //     Worktrees table shows every agent at work: one for the main checkout
+    //     and one per outside checkout. Only unfinished agents make a row.
+    wts.extend(extra_rows(&jobs, cfg, now, &in_repo));
     wts.sort_by_key(|w| (w.stage, -w.last_active.unwrap_or(0)));
 
     // 6. Scope and tidy the Jobs list.
@@ -555,6 +629,71 @@ mod tests {
         ]);
         let (jobs, _) = link(vec![b], &[], vec![wt("alpha", "a")], &cfg(), NOW);
         assert_eq!(jobs[0].place, "alpha");
+    }
+
+    #[test]
+    fn agents_in_main_or_another_checkout_get_their_own_worktree_rows() {
+        let mut ui = job("MyPersonalAIUI", "working");
+        ui.cwd = "/r".into();
+        ui.live_cwd = Some("/r".into());
+        let mut pi = job("RaspberryPI", "working");
+        pi.cwd = "/r".into();
+        pi.live_cwd = Some("/r".into());
+        pi.tool = crate::collect::jobs::Tool::Grok;
+        pi.touched = vec!["/other/fix-pi".to_string(); 3];
+        let mut on_wt = on(job("Supabase", "working"), "alpha");
+        on_wt.cwd = "/r".into();
+        // Finished agents in main don't make a row.
+        let mut old = job("OddJobs", "done");
+        old.cwd = "/r".into();
+        let (_, wts) = link(
+            vec![ui, pi, on_wt, old],
+            &[],
+            vec![wt("alpha", "a")],
+            &cfg(),
+            NOW,
+        );
+        let names: Vec<&str> = wts.iter().map(|w| w.name.as_str()).collect();
+        assert_eq!(wts.len(), 3, "{names:?}");
+        let main = find(&wts, "main");
+        assert_eq!(main.kind, RowKind::Main);
+        assert_eq!(main.stage, Stage::Working);
+        assert_eq!(main.agents.len(), 1);
+        assert_eq!(main.agents[0].name, "MyPersonalAIUI");
+        let ext = find(&wts, "↗ fix-pi");
+        assert_eq!(ext.kind, RowKind::External);
+        assert_eq!(ext.agents[0].name, "RaspberryPI");
+        assert_eq!(ext.created_in, "Grok Build");
+        assert_eq!(find(&wts, "alpha").agents[0].name, "Supabase");
+
+        // The fast refresh re-joins against the list it published last time:
+        // the extra rows must come back exactly once, not be fed back in.
+        let mk = || {
+            let mut ui = job("MyPersonalAIUI", "working");
+            ui.cwd = "/r".into();
+            let mut pi = job("RaspberryPI", "working");
+            pi.cwd = "/r".into();
+            pi.touched = vec!["/other/fix-pi".to_string(); 3];
+            vec![ui, pi]
+        };
+        let (_, first) = link(mk(), &[], vec![wt("alpha", "a")], &cfg(), NOW);
+        let (jobs, again) = link(mk(), &[], first.clone(), &cfg(), NOW);
+        let names = |w: &[Worktree]| {
+            let mut v: Vec<String> = w.iter().map(|w| w.name.clone()).collect();
+            v.sort();
+            v
+        };
+        assert_eq!(names(&again), names(&first));
+        assert_eq!(names(&again), vec!["alpha", "main", "↗ fix-pi"]);
+        let pi = jobs.iter().find(|j| j.name == "RaspberryPI").unwrap();
+        assert!(pi.worktree_path.is_none());
+        assert_eq!(pi.place, "↗ fix-pi");
+
+        // Nobody working in main: no main row.
+        let mut done = job("Done", "done");
+        done.cwd = "/r".into();
+        let (_, wts) = link(vec![done], &[], vec![], &cfg(), NOW);
+        assert!(wts.is_empty());
     }
 
     fn find<'a>(wts: &'a [Worktree], name: &str) -> &'a Worktree {

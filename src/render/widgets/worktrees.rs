@@ -7,7 +7,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Cell, Paragraph, Row, Table, TableState};
 use ratatui::Frame;
 
-use crate::collect::git::{Stage, Worktree};
+use crate::collect::git::{RowKind, Stage, Worktree};
 use crate::theme::Theme;
 use crate::util::{ago, ellipsize};
 
@@ -245,13 +245,24 @@ pub fn render(
                     theme.dim_style(),
                 )));
             }
+            // Main / outside-checkout rows carry no git counts.
+            let counted = r.kind == RowKind::Worktree;
+            let dash = || Cell::from(Span::styled("—", theme.dim_style()));
             if t >= Tier::Small {
-                cells.push(Cell::from(count(r.ahead, Style::new())));
-                cells.push(Cell::from(count(r.dirty, Style::new().fg(theme.warn))));
+                if counted {
+                    cells.push(Cell::from(count(r.ahead, Style::new())));
+                    cells.push(Cell::from(count(r.dirty, Style::new().fg(theme.warn))));
+                } else {
+                    cells.extend([dash(), dash()]);
+                }
             }
             if t >= Tier::Mid {
-                cells.push(Cell::from(churn(r.committed, r.ahead > 0, theme)));
-                cells.push(Cell::from(churn(r.uncommitted, r.dirty > 0, theme)));
+                if counted {
+                    cells.push(Cell::from(churn(r.committed, r.ahead > 0, theme)));
+                    cells.push(Cell::from(churn(r.uncommitted, r.dirty > 0, theme)));
+                } else {
+                    cells.extend([dash(), dash()]);
+                }
             }
             cells.push(Cell::from(Span::styled(
                 ago(now, r.last_active),

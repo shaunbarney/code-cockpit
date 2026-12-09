@@ -123,12 +123,15 @@ pub struct Turns {
     pub pending_tool: String,
     /// How the last turn ended (`completed`, `error`, `cancelled`).
     pub outcome: String,
+    /// A goal run paused itself (planner failed, no progress, infra) and is
+    /// waiting for you. A pause you asked for (`user`) isn't recorded.
+    pub goal_paused: Option<String>,
 }
 
 /// Fold one `events.jsonl` line into the turn state.
 pub fn fold_event(t: &mut Turns, line: &str) {
     // Most lines are `phase_changed` noise; only parse the few that matter.
-    if !(line.contains("\"turn_") || line.contains("\"permission_")) {
+    if !(line.contains("\"turn_") || line.contains("\"permission_") || line.contains("\"goal_")) {
         return;
     }
     let Ok(v) = serde_json::from_str::<Value>(line) else {
@@ -139,7 +142,13 @@ pub fn fold_event(t: &mut Turns, line: &str) {
             t.turns += 1;
             t.open = true;
             t.pending = 0;
+            t.goal_paused = None;
         }
+        "goal_auto_paused" => {
+            let reason = str_at(&v, "reason");
+            t.goal_paused = (reason != "user").then(|| reason.replace('_', " "));
+        }
+        "goal_planner_fired" => t.goal_paused = None,
         "turn_ended" => {
             t.open = false;
             t.pending = 0;
@@ -208,6 +217,12 @@ enum Step {
     Said(String),
     Tool(String),
     TurnDone(String),
+    /// The model call is being retried (`retrying`) or gave up (`failed`,
+    /// `exhausted`: spending limit, rate limit…).
+    Retry {
+        gave_up: bool,
+        why: String,
+    },
 }
 
 fn step_of(line: &str) -> Option<Step> {
@@ -226,6 +241,18 @@ fn step_of(line: &str) -> Option<Step> {
         "agent_message_chunk" => Some(Step::Said(text())),
         "tool_call" => Some(Step::Tool(str_at(u, "title").to_string())),
         "turn_completed" => Some(Step::TurnDone(str_at(u, "stop_reason").to_string())),
+        "retry_state" => {
+            let why = [str_at(u, "message"), str_at(u, "reason")]
+                .into_iter()
+                .find(|t| !t.is_empty())
+                .unwrap_or("model unavailable");
+            // `API error (status 402 …): team:spending-limit: You have …` -> the human part.
+            let why = why.rsplit(": ").next().unwrap_or(why);
+            Some(Step::Retry {
+                gave_up: str_at(u, "type") != "retrying",
+                why: first_line(why),
+            })
+        }
         _ => None,
     }
 }
@@ -265,6 +292,7 @@ pub fn current_activity(updates_tail: &str) -> String {
             Step::User(t) if !first_line(t).is_empty() => {
                 return format!("asked: {}", first_line(t))
             }
+            Step::Retry { why, .. } => return format!("retrying: {why}"),
             _ => {}
         }
     }
@@ -306,13 +334,59 @@ pub fn touched_paths(updates_tail: &str, cwd: &str) -> Vec<String> {
     out.split_off(skip)
 }
 
+/// What the conversation tail says about a session, beyond `summary.json`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Signals {
+    /// What it's doing right now (or, finished, its last words).
+    pub doing: String,
+    /// The end of its latest message (for spotting a question to you).
+    pub final_text: String,
+    /// The model call gave up (spending limit, rate limit) and nothing has
+    /// happened since: it's stuck until you act.
+    pub stuck: Option<String>,
+}
+
+impl Signals {
+    pub fn doing(text: &str) -> Signals {
+        Signals {
+            doing: text.to_string(),
+            ..Default::default()
+        }
+    }
+}
+
+/// Is the newest meaningful step a retry that gave up?
+fn stuck_on(all: &[Step]) -> Option<String> {
+    match all.iter().rev().find(|s| !matches!(s, Step::Thought(_)))? {
+        Step::Retry { gave_up: true, why } => Some(why.clone()),
+        _ => None,
+    }
+}
+
+/// The end of the agent's latest message.
+fn final_text(all: &[Step]) -> String {
+    all.iter()
+        .rev()
+        .find_map(|s| match s {
+            Step::Said(x) if !x.trim().is_empty() => {
+                let c: Vec<char> = x.chars().collect();
+                Some(c[c.len().saturating_sub(800)..].iter().collect())
+            }
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
 /// What a session's `updates.jsonl` tail says, cached until the file grows.
 #[derive(Clone, Default)]
 struct TailInfo {
     len: u64,
     activity: String,
     said: String,
+    final_text: String,
+    stuck: Option<String>,
     touched: Vec<String>,
+    prs: Vec<String>,
 }
 
 fn tails() -> &'static Mutex<HashMap<PathBuf, TailInfo>> {
@@ -330,11 +404,25 @@ fn tail_info(updates: &Path, cwd: &str) -> TailInfo {
         return hit;
     }
     let info = read_tail(updates, DOING_TAIL)
-        .map(|t| TailInfo {
-            len,
-            activity: current_activity(&t),
-            said: last_said(&t),
-            touched: crate::util::checkouts_of(&touched_paths(&t, cwd)),
+        .map(|t| {
+            let all = steps(&t);
+            TailInfo {
+                len,
+                activity: current_activity(&t),
+                said: last_said(&t),
+                final_text: final_text(&all),
+                stuck: stuck_on(&all),
+                touched: crate::util::checkouts_of(&touched_paths(&t, cwd)),
+                prs: {
+                    let mut prs = Vec::new();
+                    for s in &all {
+                        if let Step::Said(x) | Step::Tool(x) = s {
+                            crate::util::merge_prs(&mut prs, crate::util::pr_numbers(x));
+                        }
+                    }
+                    prs
+                },
+            }
         })
         .unwrap_or_default();
     if let Ok(mut c) = tails().lock() {
@@ -364,13 +452,33 @@ pub fn to_job(
     dir: &Path,
     mtime: i64,
     live: Option<bool>,
-    doing: &str,
+    sig: &Signals,
     now: i64,
 ) -> Job {
     let age = now - mtime;
+    let doing = sig.doing.as_str();
+    // What it's waiting on you for. Only a session still open can be waiting.
+    let needs: Option<String> = match (t.open, live) {
+        (_, Some(false)) => None,
+        // A permission nobody has answered (a moment's grace: most are
+        // auto-approved), or its model calls gave up.
+        (true, _) if t.pending > 0 && age > 5 => Some(format!("approve {}", t.pending_tool)),
+        (true, _) => sig.stuck.clone(),
+        (false, None) => None,
+        (false, Some(true)) => {
+            if let Some(why) = &sig.stuck {
+                Some(why.clone())
+            } else if matches!(t.outcome.as_str(), "error" | "cancelled") {
+                Some(format!("turn ended ({}) — waiting for you", t.outcome))
+            } else if let Some(reason) = &t.goal_paused {
+                Some(format!("goal paused ({reason})"))
+            } else {
+                super::jobs::question_in(&sig.final_text)
+            }
+        }
+    };
     let state = match (t.open, live) {
-        // Asked for a permission nobody has answered yet: it's waiting on you.
-        (true, Some(true)) if t.pending > 0 && age > 5 => "blocked",
+        _ if needs.is_some() => "blocked",
         (true, Some(true)) => "working",
         (true, Some(false)) if age > 120 => "stopped",
         (true, None) if age > 900 => "stopped",
@@ -410,11 +518,7 @@ pub fn to_job(
         created_at: m.created_at,
         updated_at: Some(mtime.max(m.last_active.unwrap_or(0))),
         detail,
-        needs: if state == "blocked" {
-            format!("approve {}", t.pending_tool)
-        } else {
-            String::new()
-        },
+        needs: needs.unwrap_or_default(),
         model: m.model.clone(),
         effort: m.effort.clone(),
         session_id: m.id.clone(),
@@ -511,8 +615,19 @@ pub fn gather_in(home: &Path, live: Option<&HashSet<String>>, now: i64) -> Vec<J
             } else {
                 String::new()
             };
-            let mut job = to_job(&meta, &turns, &dir, mtime, is_live, &doing, now);
+            let sig = Signals {
+                doing,
+                final_text: tail.final_text,
+                stuck: tail.stuck,
+            };
+            let mut job = to_job(&meta, &turns, &dir, mtime, is_live, &sig, now);
             job.touched = tail.touched;
+            job.prs = tail.prs;
+            job.tokens = std::fs::read_to_string(dir.join("usage.json"))
+                .ok()
+                .and_then(|u| serde_json::from_str::<Value>(&u).ok())
+                .and_then(|u| u.get("session")?.get("totalTokens")?.as_u64())
+                .unwrap_or(0);
             out.push(job);
         }
     }
@@ -550,6 +665,7 @@ pub fn parse_timeline(text: &str, tail: usize) -> Vec<JobEvent> {
                 Step::Tool(t) => ("tool", first_line(&t)),
                 Step::TurnDone(r) => ("done", format!("turn finished ({r})")),
                 Step::Thought(_) => return None,
+                Step::Retry { gave_up, why } => (if gave_up { "failed" } else { "retry" }, why),
             };
             (!detail.is_empty()).then(|| JobEvent {
                 at: 0,
@@ -665,8 +781,8 @@ mod tests {
             ev("turn_started", ""),
             ev("turn_ended", r#","outcome":"error""#),
         ]);
-        let job =
-            |t: &Turns, age: i64, live| to_job(&m, t, dir, now - age, live, "reading lib.rs", now);
+        let sig = Signals::doing("reading lib.rs");
+        let job = |t: &Turns, age: i64, live| to_job(&m, t, dir, now - age, live, &sig, now);
 
         assert_eq!(job(&working, 2, Some(true)).stage(), AgentStage::Working);
         assert_eq!(job(&working, 2, Some(true)).doing(), "reading lib.rs");
@@ -686,6 +802,44 @@ mod tests {
         assert_eq!(d.stage(), AgentStage::Done);
         assert_eq!(d.doing(), "Local Supabase 0.2.0: Docker stack, no account");
         assert_eq!(job(&failed, 5, Some(false)).stage(), AgentStage::Failed);
+        // Open, but its last turn died: waiting on you.
+        let died = job(&failed, 5, Some(true));
+        assert_eq!(died.stage(), AgentStage::NeedsYou);
+        assert_eq!(died.doing(), "needs: turn ended (error) — waiting for you");
+        // Open, finished on a question.
+        let asks = Signals {
+            final_text: "Plan ready.\nShould I start on step 1?".into(),
+            ..Default::default()
+        };
+        let j = to_job(&m, &done, dir, now - 5, Some(true), &asks, now);
+        assert_eq!(j.stage(), AgentStage::NeedsYou);
+        assert_eq!(j.doing(), "needs: Should I start on step 1?");
+        // Closed: nobody to answer, so just done.
+        assert_eq!(
+            to_job(&m, &done, dir, now - 5, Some(false), &asks, now).stage(),
+            AgentStage::Done
+        );
+        // Mid-turn, but the model call gave up (spending limit).
+        let stuck = Signals {
+            stuck: Some("You have run out of credits".into()),
+            ..Default::default()
+        };
+        let j = to_job(&m, &working, dir, now - 30, Some(true), &stuck, now);
+        assert_eq!(j.stage(), AgentStage::NeedsYou);
+        assert_eq!(j.doing(), "needs: You have run out of credits");
+        // A goal that paused itself.
+        let mut paused = done.clone();
+        paused.goal_paused = Some("no progress".into());
+        let j = to_job(
+            &m,
+            &paused,
+            dir,
+            now - 5,
+            Some(true),
+            &Signals::default(),
+            now,
+        );
+        assert_eq!(j.doing(), "needs: goal paused (no progress)");
 
         let j = job(&working, 2, Some(true));
         assert_eq!(j.tool, Tool::Grok);
@@ -748,6 +902,37 @@ mod tests {
                 "/dev/r-local/src/main.rs"
             ]
         );
+    }
+
+    #[test]
+    fn a_retry_that_gave_up_leaves_it_stuck_until_something_else_happens() {
+        let gave_up = upd(
+            "retry_state",
+            r#","type":"failed","message":"API error (status 402 Payment Required): team:spending-limit: You have run out of credits""#,
+        );
+        let retrying = upd(
+            "retry_state",
+            r#","type":"retrying","attempt":2,"reason":"API error: model at capacity""#,
+        );
+        let all = steps(&format!("{retrying}\n{gave_up}"));
+        assert_eq!(
+            stuck_on(&all).as_deref(),
+            Some("You have run out of credits")
+        );
+        assert_eq!(current_activity(&retrying), "retrying: model at capacity");
+        // It recovered: a message came after the failure.
+        let later = format!("{gave_up}\n{}", upd("agent_message_chunk", &text("Back.")));
+        assert_eq!(stuck_on(&steps(&later)), None);
+        // A goal paused by you isn't "waiting on you"; one paused by the planner is.
+        let t = turns(&[ev("goal_auto_paused", r#","reason":"user""#)]);
+        assert_eq!(t.goal_paused, None);
+        let t = turns(&[ev("goal_auto_paused", r#","reason":"no_progress""#)]);
+        assert_eq!(t.goal_paused.as_deref(), Some("no progress"));
+        let t = turns(&[
+            ev("goal_auto_paused", r#","reason":"planner""#),
+            ev("turn_started", ""),
+        ]);
+        assert_eq!(t.goal_paused, None);
     }
 
     #[test]

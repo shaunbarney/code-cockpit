@@ -182,6 +182,46 @@ impl Job {
     }
 }
 
+/// If an agent's final message hands the decision back to you, the line that
+/// does it. Used for tools that don't record a "blocked" state themselves
+/// (Codex, Grok Build): an open session whose last turn ended on a question is
+/// waiting on you, not merely idle.
+pub fn question_in(text: &str) -> Option<String> {
+    let clean = |l: &str| {
+        l.trim()
+            .trim_start_matches(['-', '*', '>', '#', ' '])
+            .trim_end_matches(['*', '_', '`', ' '])
+            .to_string()
+    };
+    let lines: Vec<String> = text.lines().map(clean).filter(|l| !l.is_empty()).collect();
+    let last = lines.iter().rev().take(4);
+    if let Some(q) = last.clone().find(|l| l.ends_with('?') || l.ends_with("?)")) {
+        return Some(q.chars().take(200).collect());
+    }
+    const ASKS: [&str; 14] = [
+        "let me know",
+        "should i ",
+        "shall i ",
+        "do you want",
+        "would you like",
+        "want me to",
+        "your call",
+        "please confirm",
+        "can you confirm",
+        "waiting for you",
+        "waiting on you",
+        "need you to",
+        "needs your",
+        "approve",
+    ];
+    last.into_iter()
+        .find(|l| {
+            let l = l.to_lowercase();
+            ASKS.iter().any(|a| l.contains(a))
+        })
+        .map(|l| l.chars().take(200).collect())
+}
+
 /// One timeline event.
 #[derive(Debug, Clone)]
 pub struct JobEvent {
@@ -379,6 +419,25 @@ mod tests {
         "respawnFlags":["--agent","claude","--model","opus","--name","Governour"],
         "linkScanPath":"/h/.claude/projects/-repo--claude-worktrees-x/abc.jsonl",
         "createdAt":"2026-06-22T13:36:49.894Z","updatedAt":"2026-06-22T13:39:17.364Z"}"#;
+
+    #[test]
+    fn spots_a_final_message_that_asks_you_something() {
+        let asks = "I fixed the build.\n\n**Should I also push the branch?**\n";
+        assert_eq!(
+            question_in(asks).as_deref(),
+            Some("Should I also push the branch?")
+        );
+        let wants = "Both options work.\nLet me know which one you prefer.";
+        assert_eq!(
+            question_in(wants).as_deref(),
+            Some("Let me know which one you prefer.")
+        );
+        assert_eq!(question_in("Done. All 47 tests pass."), None);
+        // A question long before the end isn't the agent asking now.
+        let old = "Why was it slow?\nBecause of X.\nFixed X.\nAdded a test.\nPushed.\nCI green.";
+        assert_eq!(question_in(old), None);
+        assert_eq!(question_in(""), None);
+    }
 
     #[test]
     fn parses_core_fields() {

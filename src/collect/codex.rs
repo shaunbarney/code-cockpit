@@ -69,6 +69,14 @@ pub struct Summary {
     pub tokens: u64,
     /// Paths its recent tool calls referred to, oldest first.
     pub touched: Vec<String>,
+    /// The end of the latest agent message (for spotting a question to you).
+    pub final_text: String,
+    /// An approval Codex is waiting on (command / patch / input request).
+    pub approval: Option<String>,
+    /// The last turn was aborted (interrupted, errored) rather than finished.
+    pub aborted: bool,
+    /// PRs it linked in its messages.
+    pub prs: Vec<String>,
 }
 
 /// First non-empty line of `text`, bounded so a huge message can't bloat a row.
@@ -94,6 +102,12 @@ fn content_text(content: Option<&Value>) -> String {
                 .join("\n")
         })
         .unwrap_or_default()
+}
+
+/// The last `n` characters of `text`.
+fn tail_chars(text: &str, n: usize) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    chars[chars.len().saturating_sub(n)..].iter().collect()
 }
 
 /// What a rollout line means for the timeline / summary, if anything.
@@ -191,6 +205,33 @@ pub fn fold(s: &mut Summary, line: &str) {
                 set(&mut s.cwd, str_at(t, "cwd"));
             }
         }
+        // Codex asks before running a command / applying a patch when its
+        // approval policy says so (`on-request`, `untrusted`).
+        ("event_msg", kind)
+            if kind.ends_with("approval_request") || kind == "request_user_input" =>
+        {
+            let what = [
+                str_at(p, "reason"),
+                str_at(p, "message"),
+                str_at(p, "question"),
+            ]
+            .into_iter()
+            .find(|t| !t.is_empty())
+            .map(first_line)
+            .or_else(|| {
+                p.get("command")
+                    .and_then(|c| c.as_array())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|x| x.as_str())
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    })
+                    .map(|c| format!("approve `{}`", first_line(&c)))
+            })
+            .unwrap_or_else(|| kind.replace('_', " "));
+            s.approval = Some(what);
+        }
         ("event_msg", "token_count") => {
             if let Some(n) = p
                 .get("info")
@@ -209,15 +250,30 @@ pub fn fold(s: &mut Summary, line: &str) {
                 }
                 set(&mut s.last_user, &line);
             }
-            Some(Event::Agent(text)) => set(&mut s.last_agent, &first_line(&text)),
+            Some(Event::Agent(text)) => {
+                crate::util::merge_prs(&mut s.prs, crate::util::pr_numbers(&text));
+                set(&mut s.last_agent, &first_line(&text));
+                if !text.trim().is_empty() {
+                    s.final_text = tail_chars(&text, 800);
+                }
+                // The agent is talking again: any approval was answered.
+                s.approval = None;
+            }
             Some(Event::Started) => {
                 s.turn_open = true;
                 s.turns += 1;
+                s.aborted = false;
+                s.approval = None;
+                s.final_text.clear();
                 // Progress text from the previous turn no longer describes this one.
                 s.last_agent.clear();
             }
             Some(Event::Complete(text)) => {
                 s.turn_open = false;
+                s.approval = None;
+                if !text.trim().is_empty() {
+                    s.final_text = tail_chars(&text, 800);
+                }
                 let done = first_line(&text);
                 s.outcome = if done.is_empty() {
                     s.last_agent.clone()
@@ -227,6 +283,8 @@ pub fn fold(s: &mut Summary, line: &str) {
             }
             Some(Event::Aborted(reason)) => {
                 s.turn_open = false;
+                s.aborted = true;
+                s.approval = None;
                 s.outcome = if reason.is_empty() {
                     "interrupted".to_string()
                 } else {
@@ -251,7 +309,16 @@ pub fn to_job(
     now: i64,
 ) -> Job {
     let age = now - mtime;
+    // What it's waiting on you for, if anything (only meaningful while open).
+    let question = || super::jobs::question_in(&s.final_text);
+    let needs = match (s.turn_open, live) {
+        (true, Some(true)) | (true, None) if s.approval.is_some() => s.approval.clone(),
+        (false, Some(true)) if s.aborted => Some(format!("turn {} — waiting for you", s.outcome)),
+        (false, Some(true)) => question(),
+        _ => None,
+    };
     let state = match (s.turn_open, live) {
+        _ if needs.is_some() => "blocked",
         (true, Some(true)) => "working",
         // Mid-turn but nothing has it open: it was killed or crashed. A very
         // recent write wins over `lsof`, which is sampled every few seconds.
@@ -311,6 +378,8 @@ pub fn to_job(
         transcript: Some(path.to_string_lossy().into_owned()),
         tool: Tool::Codex,
         touched: s.touched.clone(),
+        needs: needs.unwrap_or_default(),
+        prs: s.prs.clone(),
         ..Default::default()
     }
 }
@@ -636,6 +705,27 @@ mod tests {
     }
 
     #[test]
+    fn approval_requests_are_tracked_until_answered() {
+        let mut lines = working_session();
+        lines.push(ev(
+            r#"{"type":"exec_approval_request","command":["git","push"],"reason":""}"#,
+        ));
+        let s = summary(&lines);
+        assert_eq!(s.approval.as_deref(), Some("approve `git push`"));
+        lines.push(said("Pushed."));
+        assert_eq!(summary(&lines).approval, None);
+        // The final message is kept for question spotting.
+        lines.push(ev(
+            r#"{"type":"task_complete","last_agent_message":"Done.\nShould I tag a release?"}"#,
+        ));
+        assert!(summary(&lines)
+            .final_text
+            .ends_with("Should I tag a release?"));
+        lines.push(said("Opened https://github.com/o/r/pull/77 for review."));
+        assert_eq!(summary(&lines).prs, vec!["77"]);
+    }
+
+    #[test]
     fn older_event_shapes_and_settings_changes_are_understood() {
         let s = summary(&[
             META.to_string(),
@@ -681,6 +771,23 @@ mod tests {
         assert_eq!(stage(&working, 3_000, None), AgentStage::Stopped);
         // Turn finished: waiting at its prompt if open, otherwise done.
         assert_eq!(stage(&finished, 5, Some(true)), AgentStage::Idle);
+        // ...unless it ended by asking you something, or was cut off.
+        let mut asking = finished.clone();
+        asking.final_text = "Fixed it.\nWant me to open the PR now?".into();
+        let j = to_job(&asking, p, now - 5, Some(true), None, now);
+        assert_eq!(j.stage(), AgentStage::NeedsYou);
+        assert_eq!(j.doing(), "needs: Want me to open the PR now?");
+        assert_eq!(stage(&asking, 5, Some(false)), AgentStage::Done); // closed: nobody to answer
+        let mut cut = finished.clone();
+        cut.aborted = true;
+        cut.outcome = "interrupted".into();
+        assert_eq!(stage(&cut, 5, Some(true)), AgentStage::NeedsYou);
+        // An approval prompt mid-turn.
+        let mut approval = working.clone();
+        approval.approval = Some("approve `git push`".into());
+        let j = to_job(&approval, p, now - 5, Some(true), None, now);
+        assert_eq!(j.stage(), AgentStage::NeedsYou);
+        assert_eq!(j.doing(), "needs: approve `git push`");
         assert_eq!(stage(&finished, 5, Some(false)), AgentStage::Done);
         assert_eq!(stage(&finished, 5, None), AgentStage::Done);
     }
