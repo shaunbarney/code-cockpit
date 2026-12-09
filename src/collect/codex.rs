@@ -423,7 +423,7 @@ fn recent_rollouts(sessions: &Path, now: i64) -> Vec<PathBuf> {
 }
 
 /// Codex sessions under `home` as Jobs rows: every open one, plus closed ones
-/// that did something within [`RECENT_SECS`]. Sub-agent threads are folded into
+/// that did something within `RECENT_SECS`. Sub-agent threads are folded into
 /// the session that spawned them rather than listed on their own.
 pub fn gather_in(home: &Path, live: Option<&HashSet<PathBuf>>, now: i64) -> Vec<Job> {
     let names = std::fs::read_to_string(home.join("session_index.jsonl"))

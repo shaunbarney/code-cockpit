@@ -6,7 +6,7 @@
 //! `/model` switch, which the launch flag wouldn't).
 //!
 //! Transcripts grow to tens of MB, so only the tail is read, and each file is
-//! re-read at most every [`RECHECK`].
+//! re-read at most every `RECHECK`.
 
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
