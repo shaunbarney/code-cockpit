@@ -11,7 +11,7 @@ cd "$(dirname "$0")/.."
 CHROME="${CHROME:-/Applications/Google Chrome.app/Contents/MacOS/Google Chrome}"
 OUT=assets
 TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
+trap 'rm -rf "$TMP" 2>/dev/null || true' EXIT
 
 cargo build --release --quiet
 BIN=target/release/code-cockpit
@@ -27,9 +27,21 @@ for shot in "${shots[@]}"; do
   read -r name size view <<<"$shot"
   "$BIN" --snapshot "$TMP/$name.html" --size "$size" --view "$view"
   # Render big; the crop below trims to the window.
+  # Headless Chrome can write the file and then never exit, so wait for the
+  # file rather than the process.
   "$CHROME" --headless=new --disable-gpu --hide-scrollbars \
+    --user-data-dir="$TMP/profile-$name" \
     --force-device-scale-factor=2 --window-size=1700,1100 \
-    --screenshot="$TMP/$name.png" "file://$TMP/$name.html" >/dev/null 2>&1
+    --screenshot="$TMP/$name.png" "file://$TMP/$name.html" >/dev/null 2>&1 &
+  chrome_pid=$!
+  for _ in $(seq 60); do
+    [ -s "$TMP/$name.png" ] && break
+    sleep 0.5
+  done
+  sleep 1
+  kill "$chrome_pid" 2>/dev/null || true
+  wait "$chrome_pid" 2>/dev/null || true
+  [ -s "$TMP/$name.png" ] || { echo "Chrome produced no screenshot for $name" >&2; exit 1; }
   python3 - "$TMP/$name.png" "$OUT/screenshot-$name.png" <<'PY'
 import sys
 from PIL import Image
