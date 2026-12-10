@@ -27,6 +27,10 @@ pub struct Config {
     /// unset auto-scales to your own observed peak instead.
     #[serde(default)]
     pub rate_limit: RateLimit,
+    /// `"overview"` shows everything about your agents in one table; anything
+    /// else (the default) shows the `widgets` grid.
+    #[serde(default)]
+    pub view: String,
     /// Widgets to show, in display + Tab order (e.g. `["jobs", "worktrees"]`).
     /// Unset shows every widget. Edited live from the in-app settings panel (`s`).
     #[serde(default)]
@@ -130,6 +134,7 @@ impl Default for Config {
             endpoints: Vec::new(),
             discover_endpoints: true,
             rate_limit: RateLimit::default(),
+            view: String::new(),
             widgets: None,
             agents: AgentsCfg::default(),
             worktrees: WorktreesCfg::default(),
@@ -163,8 +168,27 @@ impl Config {
         out
     }
 
-    /// The widgets to show, in display order (never empty).
+    /// Whether the single-table overview is the chosen view.
+    pub fn is_overview(&self) -> bool {
+        self.view.trim().eq_ignore_ascii_case("overview")
+    }
+
+    pub fn set_overview(&mut self, on: bool) {
+        self.view = if on { "overview" } else { "widgets" }.to_string();
+    }
+
+    /// The widgets on screen: just the overview in that view, else the chosen
+    /// grid (never empty).
     pub fn enabled_widgets(&self) -> Vec<WidgetKind> {
+        if self.is_overview() {
+            vec![WidgetKind::Overview]
+        } else {
+            self.grid_widgets()
+        }
+    }
+
+    /// The widgets chosen for the grid view, in display order (never empty).
+    pub fn grid_widgets(&self) -> Vec<WidgetKind> {
         self.widget_order()
             .into_iter()
             .filter(|(_, on)| *on)
@@ -240,10 +264,13 @@ pub fn apply_settings(existing: &str, cfg: &Config) -> Result<String, String> {
         .map_err(|e| format!("config has a syntax error, not saved: {e}"))?;
 
     let mut arr = Array::new();
-    for k in cfg.enabled_widgets() {
+    for k in cfg.grid_widgets() {
         arr.push(k.key());
     }
     doc["widgets"] = value(arr);
+    if !cfg.view.is_empty() {
+        doc["view"] = value(cfg.view.as_str());
+    }
 
     for name in ["agents", "worktrees"] {
         if !doc.get(name).is_some_and(Item::is_table_like) {
@@ -288,6 +315,19 @@ mod tests {
             assert!(names[2].ends_with(".config/code-cockpit/config.toml"));
             assert!(names[3].ends_with(".config/claude-cockpit/config.toml"));
         }
+    }
+    #[test]
+    fn overview_view_replaces_the_grid_but_keeps_the_chosen_widgets() {
+        let mut cfg = parse("view = \"overview\"\nwidgets = [\"jobs\", \"worktrees\"]\n");
+        assert_eq!(cfg.enabled_widgets(), vec![WidgetKind::Overview]);
+        let saved = apply_settings("", &cfg).unwrap();
+        assert_eq!(
+            parse(&saved).grid_widgets(),
+            vec![WidgetKind::Jobs, WidgetKind::Worktrees]
+        );
+        assert!(parse(&saved).is_overview());
+        cfg.set_overview(false);
+        assert_eq!(cfg.enabled_widgets().len(), 2);
     }
     #[test]
     fn parses_endpoints() {

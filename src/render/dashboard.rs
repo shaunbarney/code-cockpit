@@ -77,7 +77,7 @@ fn draw_search(f: &mut Frame, app: &App) {
 
 fn draw_help(f: &mut Frame, area: Rect, theme: &Theme) {
     const W: u16 = 52;
-    const H: u16 = 16;
+    const H: u16 = 17;
     let x = area.x + area.width.saturating_sub(W) / 2;
     let y = area.y + area.height.saturating_sub(H) / 2;
     let w = W.min(area.width);
@@ -100,7 +100,8 @@ fn draw_help(f: &mut Frame, area: Rect, theme: &Theme) {
         "  Esc  h         back / clear search\n",
         "  Tab            cycle focus\n",
         "  e              expand widget\n",
-        "  s              settings: choose widgets\n",
+        "  w              open the worktree (overview)\n",
+        "  s              settings: view and widgets\n",
         "  r              refresh now\n",
         "  ?              help\n",
         "  q              quit",
@@ -422,6 +423,7 @@ fn draw_content(f: &mut Frame, app: &mut App) {
 
     let data = app.data.lock().unwrap();
     let wts = data.worktrees.clone();
+    let open_prs = data.open_prs.clone();
     let loc = data.loc.clone();
     let jobs = data.jobs.clone();
     let usage = data.usage.clone();
@@ -435,6 +437,20 @@ fn draw_content(f: &mut Frame, app: &mut App) {
     for (kind, rect) in &placed {
         let focused = *kind == focus;
         match kind {
+            WidgetKind::Overview => {
+                let items = crate::collect::overview::build(&jobs, &wts, &open_prs);
+                let st = app.ui.entry(WidgetKind::Overview).or_default();
+                app.overview_hits = widgets::overview::render(
+                    f,
+                    *rect,
+                    &items,
+                    &theme,
+                    focused,
+                    &mut st.table,
+                    now,
+                    wts_loaded,
+                );
+            }
             WidgetKind::Worktrees => {
                 let offset = {
                     let st = app.ui.entry(WidgetKind::Worktrees).or_default();
@@ -562,16 +578,30 @@ fn footer(f: &mut Frame, area: ratatui::layout::Rect, app: &App) {
     let key = |k: &'static str| Span::styled(k, Style::new().fg(t.accent));
     let say = |s: &'static str| Span::styled(s, t.dim_style());
     let mut spans = vec![Span::styled(format!("  {n} worktrees   "), t.dim_style())];
-    for (k, what) in [
-        ("j k", " move  "),
-        ("/", " search  "),
-        ("⏎", " open  "),
-        ("tab", " focus  "),
-        ("e", " expand  "),
-        ("s", " settings  "),
-        ("?", " help  "),
-        ("q", " quit"),
-    ] {
+    let overview = app.visible.contains(&WidgetKind::Overview);
+    let keys: &[(&'static str, &'static str)] = if overview {
+        &[
+            ("j k", " move  "),
+            ("/", " search  "),
+            ("⏎", " agent  "),
+            ("w", " worktree  "),
+            ("s", " settings  "),
+            ("?", " help  "),
+            ("q", " quit"),
+        ]
+    } else {
+        &[
+            ("j k", " move  "),
+            ("/", " search  "),
+            ("⏎", " open  "),
+            ("tab", " focus  "),
+            ("e", " expand  "),
+            ("s", " settings  "),
+            ("?", " help  "),
+            ("q", " quit"),
+        ]
+    };
+    for &(k, what) in keys {
         spans.push(key(k));
         spans.push(say(what));
     }

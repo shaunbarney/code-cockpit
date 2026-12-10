@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/shaunbarney/code-cockpit/main/assets/screenshot-dashboard.png" alt="code-cockpit showing Claude Code, Codex and Grok Build agents in one Jobs list, and every worktree with its stage, agent and the tool it was created in" width="100%">
+  <img src="https://raw.githubusercontent.com/shaunbarney/code-cockpit/main/assets/screenshot-overview.png" alt="The Overview: every agent, worktree, branch and open pull request in one table, grouped into needs you, ready to merge, working, PR open and finished" width="100%">
 </p>
 
 <p align="center"><sub>Try it without any agents running: <code>code-cockpit --demo</code> (the data above is invented).</sub></p>
@@ -28,12 +28,56 @@
 
 > **Formerly `claude-cockpit`.** It was renamed once it stopped being Claude-only. Existing `claude-cockpit.toml` / `~/.config/claude-cockpit/config.toml` files are still read, as fallbacks after the new `code-cockpit` names.
 
-The layout reflows to your terminal: a multi-column grid on a wide screen, a single column on a narrow one, and a "resize me" guard when there's truly no room. Drive it with the keyboard or the mouse.
+It has two views. Switch between them with `s` (the first row of settings).
 
-Each agent carries its tool's badge — <code>✻</code> Claude Code, <code>◎</code> Codex, <code>✕</code> Grok Build — and its stage: yellow **needs you**, green **working**, grey **done**. On a narrower terminal, columns drop out in order of importance; who, stage, where and when always stay:
+## The Overview
+
+One table that answers "what's at what stage, with which agent?" without cross-referencing anything. Every agent gets its own row (even when several share a worktree), so does every worktree nobody is on, and every open PR that isn't checked out.
+
+Each row shows the **agent**, its **stage**, the **worktree**, **branch**, **PR**, which tool **created** the worktree, the **model**, uncommitted and unmerged **changes** (`↑` commits ahead, `~` files uncommitted), and when it was last **active**. Rows are grouped by what they need from you:
+
+| Group | What's in it |
+|-------|--------------|
+| **Needs you** | An agent is waiting on your answer or approval. Longest wait first. |
+| **Ready to merge** | An open PR with passing checks and no conflicts. |
+| **Working** | Agents busy now, listed by name so rows don't jump around. |
+| **PR open, not ready** | Checks running or failing, conflicts, review outstanding, or unpushed work. |
+| **To review** | An agent stopped and left unmerged work behind. |
+| **Unattended** | Unmerged work with nobody on it. |
+| **Finished** | Done or merged. |
+
+`Enter` opens the row's agent, `w` opens its worktree (files, diffs, commits), and `/` searches everything — `/needs`, `/ready`, `/codex`, a branch name, a PR number. A grey PR number with no status is one the agent linked that's no longer open on that branch.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/shaunbarney/code-cockpit/main/assets/screenshot-compact.png" alt="code-cockpit in a narrower terminal" width="70%">
+  <img src="https://raw.githubusercontent.com/shaunbarney/code-cockpit/main/assets/screenshot-search.png" alt="Searching the Overview for codex: matches are highlighted and the search prompt sits at the bottom" width="100%">
+</p>
+
+It fits narrow terminals too. `Created in` shrinks to the tool's badge, and `Model` and `Changes` make way:
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/shaunbarney/code-cockpit/main/assets/screenshot-overview-compact.png" alt="The Overview in a narrow terminal, still showing agent, stage, worktree, branch, PR, creator and last activity" width="75%">
+</p>
+
+## Separate widgets
+
+The other view is a grid of the widgets you choose. Jobs and Worktrees side by side, for example, with what each agent is doing:
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/shaunbarney/code-cockpit/main/assets/screenshot-dashboard.png" alt="The Jobs and Worktrees widgets: agents with their model and current activity, and worktrees with stage, PR, agent, creator, branch and churn" width="100%">
+</p>
+
+Each agent carries its tool's badge — <code>✻</code> Claude Code, <code>◎</code> Codex, <code>✕</code> Grok Build — and its stage: yellow **needs you**, green **working**, grey **done**. On a narrower terminal, columns drop out in order of importance:
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/shaunbarney/code-cockpit/main/assets/screenshot-compact.png" alt="The widget grid in a narrower terminal" width="70%">
+</p>
+
+## Drill into a worktree
+
+Open any worktree to see who's on it, whether it would merge cleanly, its changed files and recent commits. `Enter` on a file shows the diff.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/shaunbarney/code-cockpit/main/assets/screenshot-worktree.png" alt="A worktree detail view: the agent on it, a merge-readiness verdict, changed files and recent commits" width="80%">
 </p>
 
 ## Widgets
@@ -151,6 +195,7 @@ Controls are vim-style, and the arrow keys work too.
 | `Enter` / click | Drill into the focused row/widget (worktree · job · container · cost · ports · repo) |
 | `Esc` | Clear the search, back out of a view, close help |
 | `Tab` | Cycle focus |
+| `w` | In the Overview, open the row's worktree |
 | `e` | Expand the focused widget to full screen |
 | `s` / `,` | Open **settings** — choose which widgets show, their order, and what Jobs/Worktrees list |
 | `r` | Refresh now |
@@ -158,6 +203,10 @@ Controls are vim-style, and the arrow keys work too.
 | `q` / `Ctrl-C` | Quit |
 
 The mouse works too — click a widget to focus it, click a row to select it, and scroll to move the selection or a diff.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/shaunbarney/code-cockpit/main/assets/screenshot-help.png" alt="The in-app key help" width="65%">
+</p>
 
 ### Search
 
@@ -175,9 +224,10 @@ On the dashboard it searches every table at once — agent name, stage, model, t
 Press `s` to open the settings panel. Every change applies immediately and is saved to your config file (the one that was loaded, else `~/.config/code-cockpit/config.toml`), leaving the rest of the file — comments included — untouched.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/shaunbarney/code-cockpit/main/assets/screenshot-settings.png" alt="The settings panel: which widgets show and in what order, which agents are listed, and when work counts as stale" width="100%">
+  <img src="https://raw.githubusercontent.com/shaunbarney/code-cockpit/main/assets/screenshot-settings.png" alt="The settings panel: switch between the single overview and separate widgets, choose widgets, and pick which agents are listed" width="90%">
 </p>
 
+- **View** — the single overview, or separate widgets.
 - **Widgets** — `space` shows or hides a widget; `J` / `K` move it down / up. The order is the on-screen order and the `Tab` order. One or two widgets stack full-width; three or four form a 2-wide grid. Hidden widgets cost nothing: their collectors don't run (no `docker`, `tokei`, port probes, or transcript scans for widgets you've switched off).
 - **Agents** — limit Jobs to this repo's agents, include or drop interactive Claude sessions, Codex sessions and Grok sessions, add a `no agent` row for each unowned worktree, and auto-hide finished agents after a while.
 - **Worktrees** — how many days of silence make unattended work `stale`.
@@ -185,7 +235,9 @@ Press `s` to open the settings panel. Every change applies immediately and is sa
 A focused "which agent is on which worktree" dashboard is just:
 
 ```toml
-widgets = ["jobs", "worktrees"]
+view = "overview"            # everything in one table
+# …or a grid of widgets:
+# widgets = ["jobs", "worktrees"]
 ```
 
 ## Configuration

@@ -3,6 +3,7 @@ pub mod code;
 pub mod cost;
 pub mod docker;
 pub mod jobs;
+pub mod overview;
 pub mod ports;
 pub mod skills;
 pub mod tools;

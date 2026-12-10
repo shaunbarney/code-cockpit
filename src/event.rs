@@ -39,6 +39,8 @@ pub enum Action {
     Back,
     Help,
     Settings,
+    /// Open the selected overview row's worktree.
+    Worktree,
     Search,
     NextMatch,
     PrevMatch,
@@ -63,6 +65,7 @@ pub fn map_key(code: KeyCode, mods: KeyModifiers) -> Action {
     }
     match code {
         KeyCode::Char('/') => Action::Search,
+        KeyCode::Char('w') => Action::Worktree,
         KeyCode::Char('n') => Action::NextMatch,
         KeyCode::Char('N') => Action::PrevMatch,
         KeyCode::Char('G') | KeyCode::End => Action::Bottom,
@@ -97,6 +100,7 @@ pub fn row_at(inner: Rect, offset: usize, y: u16) -> Option<usize> {
 
 fn row_count(app: &App, kind: WidgetKind) -> usize {
     match kind {
+        WidgetKind::Overview => app.overview().len(),
         WidgetKind::Worktrees => app.data.lock().unwrap().worktrees.len(),
         WidgetKind::Jobs => app.data.lock().unwrap().jobs.len(),
         WidgetKind::Docker => app.data.lock().unwrap().containers.len(),
@@ -109,7 +113,8 @@ fn row_count(app: &App, kind: WidgetKind) -> usize {
 fn is_table_widget(kind: WidgetKind) -> bool {
     matches!(
         kind,
-        WidgetKind::Worktrees
+        WidgetKind::Overview
+            | WidgetKind::Worktrees
             | WidgetKind::Jobs
             | WidgetKind::Docker
             | WidgetKind::Ports
@@ -166,6 +171,11 @@ fn open_worktree_detail(app: &mut App) {
     else {
         return;
     };
+    show_worktree(app, idx);
+}
+
+/// Open the detail view for worktree `idx`.
+fn show_worktree(app: &mut App, idx: usize) {
     let wt = app.data.lock().unwrap().worktrees.get(idx).cloned();
     let Some(wt) = wt else { return };
     let detail = git_detail::worktree_detail(&wt.path, &wt.name, &wt.branch);
@@ -174,6 +184,25 @@ fn open_worktree_detail(app: &mut App) {
     app.detail_table = ratatui::widgets::TableState::default();
     app.detail_table.select(Some(0));
     app.view = View::Detail(Detail::Worktree);
+}
+
+/// The overview row under the cursor.
+fn overview_selection(app: &App) -> Option<crate::collect::overview::Item> {
+    let i = app.ui.get(&WidgetKind::Overview)?.table.selected()?;
+    app.overview().into_iter().nth(i)
+}
+
+/// Enter on the overview: the agent if the row has one, else its worktree.
+fn open_overview_row(app: &mut App) {
+    let Some(item) = overview_selection(app) else {
+        return;
+    };
+    if let Some(job) = item.job {
+        app.view = View::Detail(Detail::Job(job));
+        app.detail_scroll = 0;
+    } else if let Some(wt) = item.wt {
+        show_worktree(app, wt);
+    }
 }
 
 fn open_container_detail(app: &mut App) {
@@ -443,6 +472,8 @@ fn select_down(app: &mut App) {
 fn apply(app: &mut App, action: Action, root: &str) {
     match action {
         Action::Quit => app.should_quit = true,
+        // The demo's data is built in; refreshing would replace it with yours.
+        Action::Refresh if app.demo => {}
         Action::Refresh => {
             if REFRESH_INFLIGHT
                 .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
@@ -496,6 +527,14 @@ fn apply(app: &mut App, action: Action, root: &str) {
             app.show_help = false;
             crate::search::open(app);
         }
+        Action::Worktree => {
+            let on_list = matches!(app.view, View::Dashboard | View::Expanded(_));
+            if on_list && app.focus == WidgetKind::Overview {
+                if let Some(wt) = overview_selection(app).and_then(|i| i.wt) {
+                    show_worktree(app, wt);
+                }
+            }
+        }
         Action::NextMatch => crate::search::step(app, true),
         Action::PrevMatch => crate::search::step(app, false),
         Action::Top => jump(app, isize::MIN),
@@ -517,6 +556,7 @@ fn apply(app: &mut App, action: Action, root: &str) {
         }
         Action::Drill => match &app.view {
             View::Dashboard | View::Expanded(_) => match app.focus {
+                WidgetKind::Overview => open_overview_row(app),
                 WidgetKind::Worktrees => open_worktree_detail(app),
                 WidgetKind::Jobs => {
                     if let Some(idx) = app
@@ -588,7 +628,7 @@ fn apply(app: &mut App, action: Action, root: &str) {
 /// that was just switched on rather than waiting for its next tick.
 fn apply_settings(app: &mut App, action: SettingsAction, root: &str) {
     let out = settings::apply(app, action);
-    if out.changed {
+    if out.changed && !app.demo {
         refresh::relink(root, &app.data, &app.cfg);
     }
     if out.widget_enabled {
@@ -620,6 +660,13 @@ fn handle_mouse(app: &mut App, m: MouseEvent, root: &str) {
         MouseEventKind::Down(MouseButton::Left) => {
             if let Some(kind) = app.rects.widget_at(pos) {
                 app.focus = kind;
+                if kind == WidgetKind::Overview {
+                    // Its group headings mean screen rows don't map 1:1.
+                    if let Some(&(_, row)) = app.overview_hits.iter().find(|h| h.0 == pos.y) {
+                        app.ui_mut(kind).table.select(Some(row));
+                    }
+                    return;
+                }
                 if is_table_widget(kind) {
                     if let Some((_, outer)) =
                         app.rects.widgets.iter().find(|(k, _)| *k == kind).copied()
@@ -880,6 +927,18 @@ mod tests {
         assert_eq!(row(&app), Some(2));
         handle_key(&mut app, KeyCode::Esc, none, ".");
         assert!(app.search.is_none());
+    }
+
+    #[test]
+    fn switching_view_in_the_demo_keeps_the_demo_data() {
+        let mut app = crate::demo::app(1_800_000_000);
+        let jobs = app.data.lock().unwrap().jobs.len();
+        let none = KeyModifiers::NONE;
+        for key in [KeyCode::Char('s'), KeyCode::Char(' '), KeyCode::Esc] {
+            handle_key(&mut app, key, none, ".");
+        }
+        assert_eq!(app.visible, vec![WidgetKind::Jobs, WidgetKind::Worktrees]);
+        assert_eq!(app.data.lock().unwrap().jobs.len(), jobs);
     }
 
     #[test]

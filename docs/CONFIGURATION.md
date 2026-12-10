@@ -22,6 +22,17 @@ you so.
 
 ## Reference
 
+### `view`
+
+```toml
+view = "overview"
+```
+
+`"overview"` shows one table with every agent, worktree, branch and open PR,
+grouped by what needs your attention. Leave it unset (or `"widgets"`) for the grid
+of widgets below. Your `widgets` list is kept while the overview is on, so you can
+switch back in settings.
+
 ### `widgets`
 
 ```toml

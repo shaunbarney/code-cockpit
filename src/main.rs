@@ -39,8 +39,8 @@ struct Cli {
     /// Snapshot size in terminal cells, `COLSxROWS`.
     #[arg(long, hide = true, default_value = "160x44")]
     size: String,
-    /// Snapshot view: `dashboard` or `settings`.
-    #[arg(long, hide = true, default_value = "dashboard")]
+    /// Snapshot view: `overview`, `dashboard`, `search`, `worktree`, `help` or `settings`.
+    #[arg(long, hide = true, default_value = "overview")]
     view: String,
 }
 

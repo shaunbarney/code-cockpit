@@ -42,8 +42,32 @@ pub fn matches(text: &str, query: &str) -> bool {
     }
 }
 
+/// Everything an overview row shows, plus its group (so `/ready` works).
+fn overview_text(i: &crate::collect::overview::Item) -> String {
+    let pr =
+        i.pr.as_ref()
+            .map(|p| format!("#{} {}", p.number, p.state.label()))
+            .or_else(|| i.linked_pr.clone())
+            .unwrap_or_default();
+    [
+        i.agent.as_str(),
+        i.stage.label(),
+        &i.lane.label().to_lowercase(),
+        &i.worktree,
+        &i.branch,
+        &pr,
+        &i.created_in,
+        i.tool.map_or("", |t| t.label()),
+        &i.model,
+    ]
+    .join("  ")
+}
+
 /// The searchable text of each row of a table widget, in row order.
 fn widget_rows(app: &App, kind: WidgetKind) -> Vec<String> {
+    if kind == WidgetKind::Overview {
+        return app.overview().iter().map(overview_text).collect();
+    }
     let d = app.data.lock().unwrap();
     match kind {
         WidgetKind::Jobs => d

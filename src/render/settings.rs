@@ -53,12 +53,21 @@ pub fn render(f: &mut Frame, area: Rect, app: &mut App) {
 
     for (idx, item) in items.iter().enumerate() {
         match item {
+            SettingItem::View => {
+                lines.push((heading("View", ""), None));
+            }
             SettingItem::Widget(0) => {
-                lines.push((heading("Widgets", "shown top to bottom"), None));
+                lines.push((Line::default(), None));
+                let hint = if cfg.is_overview() {
+                    "for the separate-widgets view"
+                } else {
+                    "shown top to bottom"
+                };
+                lines.push((heading("Widgets", hint), None));
             }
             SettingItem::RepoOnly => {
                 lines.push((Line::default(), None));
-                lines.push((heading("Agents", "the Jobs widget"), None));
+                lines.push((heading("Agents", "what gets listed"), None));
             }
             SettingItem::StaleDays => {
                 lines.push((Line::default(), None));
@@ -67,6 +76,15 @@ pub fn render(f: &mut Frame, area: Rect, app: &mut App) {
             _ => {}
         }
         let body = match *item {
+            SettingItem::View => choice(
+                "Show",
+                if cfg.is_overview() {
+                    "single overview"
+                } else {
+                    "separate widgets"
+                }
+                .to_string(),
+            ),
             SettingItem::Widget(i) => {
                 let (kind, on) = ui.widgets[i];
                 checkbox(on, kind.title())

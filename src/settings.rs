@@ -130,6 +130,13 @@ pub fn apply(app: &mut App, action: SettingsAction) -> Outcome {
             let forward = action != SettingsAction::Prev;
             let mut cfg = app.cfg.lock().unwrap();
             match cur {
+                SettingItem::View => {
+                    let on = !cfg.is_overview();
+                    cfg.set_overview(on);
+                    out.changed = true;
+                    // The other view may need data that wasn't being gathered.
+                    out.widget_enabled = true;
+                }
                 SettingItem::Widget(i) if toggle => {
                     let on = ui.widgets[i].1;
                     if on && ui.widgets.iter().filter(|(_, on)| *on).count() == 1 {

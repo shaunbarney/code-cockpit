@@ -11,6 +11,11 @@ No release has been cut since 0.1.1; this is everything on `main`.
 
 ### Added
 
+- **The Overview**, a single-table view (`view = "overview"`, or the first row of
+  settings): every agent, every worktree and every open PR, with stage, branch,
+  creator, model, changes and last activity, grouped into needs you, ready to
+  merge, working, PR open, to review, unattended and finished. `Enter` opens the
+  agent, `w` the worktree. `--demo` starts in it.
 - **PR column in Worktrees**: shows whether each branch's open pull request is
   `ready` to merge, or what's in the way (`checks`, `failing`, `conflicts`,
   `changes`, `review`, `draft`, `unpushed`), with a count in the title. Needs `gh`;
@@ -23,6 +28,9 @@ No release has been cut since 0.1.1; this is everything on `main`.
 
 ### Fixed
 
+- Greyed-out text was close to invisible in many terminals; it is now a lighter,
+  fixed grey.
+- Changing a setting in `--demo` replaced the demo data with your real agents.
 - Named Codex threads that Codex had unloaded showed as `done` and sank to the
   bottom of Jobs, often below the fold; they now show as `idle`.
 - A Codex session with a very large log could be missing altogether.

@@ -14,6 +14,8 @@ use crate::widget::WidgetKind;
 #[derive(Default)]
 pub struct DashboardData {
     pub worktrees: Vec<Worktree>,
+    /// Every open PR in the repo, including ones with no worktree.
+    pub open_prs: Vec<crate::collect::prs::OpenPr>,
     pub loc: Vec<LocRow>,
     pub jobs: Vec<crate::collect::jobs::Job>,
     pub usage: Option<crate::collect::usage::UsageTotals>,
@@ -75,6 +77,8 @@ pub struct WidgetUiState {
 /// One row of the settings panel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingItem {
+    /// Single overview, or the grid of widgets.
+    View,
     /// Show/hide (and reorder) the widget at this position in `SettingsUi::widgets`.
     Widget(usize),
     RepoOnly,
@@ -102,7 +106,8 @@ pub struct SettingsUi {
 
 impl SettingsUi {
     pub fn items(&self) -> Vec<SettingItem> {
-        let mut v: Vec<SettingItem> = (0..self.widgets.len()).map(SettingItem::Widget).collect();
+        let mut v = vec![SettingItem::View];
+        v.extend((0..self.widgets.len()).map(SettingItem::Widget));
         v.extend([
             SettingItem::RepoOnly,
             SettingItem::Interactive,
@@ -149,6 +154,10 @@ pub struct App {
     pub search: Option<crate::search::Search>,
     /// A `g` was pressed and a second one will jump to the top (`gg`).
     pub pending_g: bool,
+    /// `(screen row, overview row)` for each overview line drawn, for clicks.
+    pub overview_hits: Vec<(u16, usize)>,
+    /// Showing built-in data (`--demo`): never read from this machine.
+    pub demo: bool,
 }
 
 impl App {
@@ -183,6 +192,8 @@ impl App {
             container_logs: Vec::new(),
             search: None,
             pending_g: false,
+            overview_hits: Vec::new(),
+            demo: false,
         }
     }
     /// The widgets focus can land on: what the last frame actually drew, or
@@ -234,6 +245,12 @@ impl App {
             View::Detail(Detail::CostModel(_)) => View::Detail(Detail::Cost),
             _ => View::Dashboard,
         };
+    }
+
+    /// The overview's rows, built from the current data.
+    pub fn overview(&self) -> Vec<crate::collect::overview::Item> {
+        let d = self.data.lock().unwrap();
+        crate::collect::overview::build(&d.jobs, &d.worktrees, &d.open_prs)
     }
 
     pub fn ui_mut(&mut self, k: WidgetKind) -> &mut WidgetUiState {

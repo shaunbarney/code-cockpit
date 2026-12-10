@@ -2,6 +2,9 @@
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum WidgetKind {
+    /// Agents, worktrees and PRs in one table (the `overview` view). Not part
+    /// of [`WidgetKind::all`]: it replaces the grid rather than joining it.
+    Overview,
     Worktrees,
     Jobs,
     Cost,
@@ -23,6 +26,7 @@ impl WidgetKind {
     #[allow(dead_code)]
     pub fn title(self) -> &'static str {
         match self {
+            WidgetKind::Overview => "Overview",
             WidgetKind::Worktrees => "Worktrees",
             WidgetKind::Jobs => "Jobs",
             WidgetKind::Cost => "Cost",
@@ -38,6 +42,7 @@ impl WidgetKind {
     /// *displayed* title, not the historical variant name.
     pub fn key(self) -> &'static str {
         match self {
+            WidgetKind::Overview => "overview",
             WidgetKind::Worktrees => "worktrees",
             WidgetKind::Jobs => "jobs",
             WidgetKind::Cost => "cost",
@@ -52,6 +57,7 @@ impl WidgetKind {
     /// Parse a config slug (case-insensitive; accepts the variant-name aliases).
     pub fn from_key(s: &str) -> Option<WidgetKind> {
         Some(match s.trim().to_lowercase().as_str() {
+            "overview" => WidgetKind::Overview,
             "worktrees" | "worktree" => WidgetKind::Worktrees,
             "jobs" | "agents" => WidgetKind::Jobs,
             "cost" => WidgetKind::Cost,

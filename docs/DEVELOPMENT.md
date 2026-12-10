@@ -64,7 +64,8 @@ scripts/screenshots.sh     # needs Google Chrome and python3 with Pillow
 ```
 
 It writes `assets/screenshot-*.png`. `code-cockpit --snapshot FILE --size COLSxROWS
---view dashboard|settings` writes the HTML page it screenshots (hidden flag). If you
+--view overview|dashboard|search|worktree|help|settings` writes the HTML page it
+screenshots (hidden flag). If you
 change how the UI looks, regenerate and commit them. If you add a tool or a state
 worth showing, add it to `src/demo.rs`.
 

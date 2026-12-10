@@ -117,10 +117,7 @@ pub fn render(f: &mut Frame, area: Rect, rows: &[LocRow], theme: &Theme, focused
                     format!("{} {}", lang_icon(&r.language), r.language),
                     Style::new().fg(color).add_modifier(Modifier::BOLD),
                 )),
-                Cell::from(Span::styled(
-                    thousands(r.files as u64),
-                    Style::new().fg(Color::DarkGray),
-                )),
+                Cell::from(Span::styled(thousands(r.files as u64), theme.dim_style())),
                 Cell::from(Span::styled(
                     thousands(r.lines as u64),
                     Style::new().fg(color),

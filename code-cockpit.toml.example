@@ -8,6 +8,10 @@
 # (falling back to live TCP listeners), and the Processes widget monitors a
 # built-in dev-tool set (claude, node, python, cargo, rustc, …).
 
+# "overview" = one table with every agent, worktree, branch and open PR.
+# "widgets" (default) = the grid configured below. Also switchable with `s`.
+# view = "overview"
+
 # Which widgets to show, in display + Tab order. Omit to show them all. You can
 # also set this (and everything in [agents] / [worktrees]) from inside the
 # cockpit: press `s`. Names: worktrees, jobs, cost, rate, code, docker, ports,

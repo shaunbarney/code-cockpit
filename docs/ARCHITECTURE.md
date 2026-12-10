@@ -48,6 +48,13 @@ re-joins against the last-published worktrees, which is why `link` first drops a
 rows it added on an earlier pass (the `main` and `↗` rows). See
 [AGENTS.md](AGENTS.md) for the rules.
 
+## The Overview
+
+`collect/overview.rs` merges agents, worktrees and open PRs into one list, and
+decides which group each row belongs to. It's pure, like `link`, and runs at draw
+time from the published data. Nothing may be dropped: each agent, each unclaimed
+worktree and each uncovered open PR produces exactly one row.
+
 ## UI state
 
 `View` is `Dashboard | Expanded(widget) | Detail(detail)`. `App::back()` pops
@@ -95,6 +102,7 @@ src/
   app.rs                 App, DashboardData, View, settings state
   event.rs               run loop, key/mouse routing
   search.rs              the vim-style `/` search
+  collect/overview.rs    agents + worktrees + PRs as one grouped list
   refresh.rs             background threads, publish_*, gather_agents
   config.rs, settings.rs config load/save, settings logic
   layout.rs, widget.rs   size bands and grid placement, widget identity

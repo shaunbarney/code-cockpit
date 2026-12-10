@@ -2,7 +2,7 @@
 //! bars. Replaces the old generic process list with something Claude-relevant.
 
 use ratatui::layout::{Constraint, Rect};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 use ratatui::text::Span;
 use ratatui::widgets::{Block, BorderType, Borders, Cell, Paragraph, Row, Table};
 use ratatui::Frame;
@@ -103,7 +103,7 @@ pub fn render(
                         name,
                         Style::new().add_modifier(Modifier::BOLD),
                     )),
-                    Cell::from(Span::styled(count, Style::new().fg(Color::DarkGray))),
+                    Cell::from(Span::styled(count, theme.dim_style())),
                     Cell::from(Span::styled(
                         bar(t.count as f64 / max, 10),
                         Style::new().fg(theme.accent),

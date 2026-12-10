@@ -10,11 +10,12 @@ use std::sync::{Arc, Mutex};
 use ratatui::buffer::Buffer;
 use ratatui::style::{Color, Modifier};
 
-use crate::app::{App, DashboardData};
+use crate::app::{App, DashboardData, Detail, View};
 use crate::collect::git::Worktree;
+use crate::collect::git_detail::{CommitRow, FileChange, MergeStatus, WorktreeDetail};
 use crate::collect::jobs::{Job, JobKind, Tool};
 use crate::collect::link::{link, LinkCfg};
-use crate::collect::prs::{Pr, PrState};
+use crate::collect::prs::{OpenPr, Pr, PrState};
 use crate::config::Config;
 use crate::theme::Theme;
 
@@ -214,16 +215,43 @@ pub fn data(now: i64) -> (Vec<Job>, Vec<Worktree>) {
     link(jobs, &[], wts, &cfg, now)
 }
 
-/// An `App` showing the demo: Jobs + Worktrees, as most people run it.
+/// Every open PR in the demo repo: those on a worktree, plus one that has no
+/// checkout (only the overview shows it).
+fn open_prs(wts: &[Worktree]) -> Vec<OpenPr> {
+    let mut open: Vec<OpenPr> = wts
+        .iter()
+        .filter_map(|w| {
+            w.pr.as_ref().map(|p| OpenPr {
+                number: p.number,
+                branch: w.branch.clone(),
+                head: String::new(),
+                state: p.state,
+            })
+        })
+        .collect();
+    open.push(OpenPr {
+        number: 204,
+        branch: "deps/bump-tokio".into(),
+        head: String::new(),
+        state: PrState::Ready,
+    });
+    open
+}
+
+/// An `App` showing the demo in the single overview; `s` switches to the
+/// Jobs + Worktrees grid.
 pub fn app(now: i64) -> App {
     let cfg = Config {
+        view: "overview".into(),
         widgets: Some(vec!["jobs".into(), "worktrees".into()]),
         ..Config::default()
     };
     let mut app = App::with_config(Theme::default(), cfg, None);
+    app.demo = true;
     let (jobs, worktrees) = data(now);
     app.data = Arc::new(Mutex::new(DashboardData {
         jobs,
+        open_prs: open_prs(&worktrees),
         worktrees,
         wt_gen: 1,
         rev: 1,
@@ -351,22 +379,84 @@ pub fn to_html(buf: &Buffer, title: &str) -> String {
     )
 }
 
+/// A made-up worktree detail, for the drill-in screenshot.
+fn sample_detail() -> WorktreeDetail {
+    let file = |path: &str, added, deleted, staged| FileChange {
+        path: path.into(),
+        added,
+        deleted,
+        staged,
+    };
+    let commit = |short: &str, subject: &str, age: &str| CommitRow {
+        short: short.into(),
+        subject: subject.into(),
+        age: age.into(),
+    };
+    WorktreeDetail {
+        name: "auth-refactor".into(),
+        branch: "feat/auth-refactor".into(),
+        path: format!("{ROOT}/.claude/worktrees/auth-refactor"),
+        committed_files: vec![
+            file("src/auth/token_service.rs", 214, 38, false),
+            file("src/auth/session.rs", 96, 61, false),
+            file("src/http/middleware.rs", 41, 12, false),
+            file("tests/auth_flow.rs", 171, 3, false),
+        ],
+        uncommitted_files: vec![
+            file("src/auth/refresh.rs", 64, 9, true),
+            file("src/config.rs", 12, 2, false),
+        ],
+        commits: vec![
+            commit(
+                "9f2c1ab",
+                "move session refresh into the token service",
+                "20m",
+            ),
+            commit("41d07e3", "rotate refresh tokens on use", "1h"),
+            commit("c8a55f0", "cover expiry and clock skew", "2h"),
+        ],
+        merge: MergeStatus::Clean,
+    }
+}
+
 /// Render the demo at `cols`×`rows` as an HTML page. `view` picks what's on
-/// screen: `dashboard` (default) or `settings` (the settings panel open).
+/// screen: `overview` (default), `dashboard` (separate widgets), `search`,
+/// `worktree`, `help` or `settings`.
 pub fn snapshot(cols: u16, rows: u16, view: &str) -> String {
     use ratatui::backend::TestBackend;
+    use ratatui::crossterm::event::{KeyCode, KeyModifiers};
     use ratatui::Terminal;
     let now = chrono::Utc::now().timestamp();
     let mut app = app(now);
-    if view == "settings" {
-        app.open_settings();
+    if view == "dashboard" {
+        app.cfg.lock().unwrap().set_overview(false);
+        app.sync_visible();
     }
     let mut term = Terminal::new(TestBackend::new(cols, rows)).expect("test backend");
     // Draw twice: the first frame records the layout the second one uses
     // (table offsets, hit maps).
-    for _ in 0..2 {
+    for pass in 0..2 {
         term.draw(|f| crate::render::dashboard::render(f, &mut app))
             .expect("draw");
+        if pass == 1 {
+            break;
+        }
+        match view {
+            "settings" => app.open_settings(),
+            "help" => app.show_help = true,
+            "search" => {
+                crate::search::open(&mut app);
+                for c in "codex".chars() {
+                    crate::search::type_key(&mut app, KeyCode::Char(c), KeyModifiers::NONE);
+                }
+            }
+            "worktree" => {
+                app.wt_detail = Some(sample_detail());
+                app.detail_table.select(Some(0));
+                app.view = View::Detail(Detail::Worktree);
+            }
+            _ => {}
+        }
     }
     to_html(term.backend().buffer(), "code-cockpit — ~/dev/acme")
 }

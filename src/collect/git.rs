@@ -117,6 +117,13 @@ pub(crate) fn git(args: &[&str]) -> String {
         .unwrap_or_default()
 }
 
+/// The branch checked out at `path` (empty if detached or not a checkout).
+pub fn head_branch(path: &str) -> String {
+    git(&["-C", path, "branch", "--show-current"])
+        .trim()
+        .to_string()
+}
+
 /// Repository top-level directory.
 pub fn repo_root() -> String {
     git(&["rev-parse", "--show-toplevel"]).trim().to_string()

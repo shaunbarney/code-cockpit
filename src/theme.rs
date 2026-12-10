@@ -8,6 +8,8 @@ pub struct Theme {
     pub warn: Color,
     pub err: Color,
     pub dim: Color,
+    /// Muted text on the selected row.
+    pub dim_selected: Color,
     /// The terminal's default foreground.
     pub fg: Color,
     pub focus_border: Color,
@@ -23,7 +25,10 @@ impl Default for Theme {
             ok: Color::Green,
             warn: Color::Yellow,
             err: Color::Red,
-            dim: Color::DarkGray,
+            // A fixed mid grey: many terminals draw "dark grey" so faintly
+            // that it can't be read.
+            dim: Color::Rgb(0x92, 0x97, 0xA8),
+            dim_selected: Color::Rgb(0xBD, 0xC1, 0xCF),
             fg: Color::Reset,
             focus_border: Color::Rgb(0x7C, 0x5C, 0xFF),
             // Claude's clay, a cool blue for Codex, silver for Grok.
@@ -51,6 +56,12 @@ impl Theme {
             NeedsReview => self.accent,
             Running | Draft => self.dim,
         }
+    }
+    /// The selected overview row: a tinted bar that keeps each cell's colour.
+    pub fn selection(&self) -> Style {
+        Style::new()
+            .bg(Color::Rgb(0x35, 0x2D, 0x5C))
+            .add_modifier(Modifier::BOLD)
     }
     /// Text matched by the `/` search (overrides the selected row's reverse).
     pub fn search_match(&self) -> Style {

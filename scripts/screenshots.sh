@@ -18,9 +18,14 @@ BIN=target/release/code-cockpit
 
 # name  size(COLSxROWS)  view
 shots=(
-  "dashboard 164x30 dashboard"
-  "settings  164x34 settings"
-  "compact   104x30 dashboard"
+  "overview         176x26 overview"
+  "overview-compact 100x26 overview"
+  "search           176x26 search"
+  "dashboard        164x30 dashboard"
+  "compact          104x30 dashboard"
+  "worktree         120x26 worktree"
+  "help             110x24 help"
+  "settings         164x38 settings"
 )
 
 for shot in "${shots[@]}"; do
@@ -39,8 +44,10 @@ for shot in "${shots[@]}"; do
     sleep 0.5
   done
   sleep 1
-  kill "$chrome_pid" 2>/dev/null || true
+  # SIGKILL: a wedged Chrome ignores the polite one and `wait` would hang.
+  kill -9 "$chrome_pid" 2>/dev/null || true
   wait "$chrome_pid" 2>/dev/null || true
+  pkill -9 -f "$TMP/profile-$name" 2>/dev/null || true
   [ -s "$TMP/$name.png" ] || { echo "Chrome produced no screenshot for $name" >&2; exit 1; }
   python3 - "$TMP/$name.png" "$OUT/screenshot-$name.png" <<'PY'
 import sys

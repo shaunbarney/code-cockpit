@@ -6,6 +6,7 @@ use std::thread;
 use std::time::Duration;
 
 use crate::app::DashboardData;
+use crate::collect::git::RowKind;
 use crate::collect::git::{self, Worktree};
 use crate::collect::jobs::{self, Job};
 use crate::collect::link::{link, LinkCfg};
@@ -50,9 +51,16 @@ fn link_cfg(root: &str, cfg: &Config) -> LinkCfg {
 fn publish_linked(
     data: &Arc<Mutex<DashboardData>>,
     jobs: Vec<Job>,
-    wts: Vec<Worktree>,
+    mut wts: Vec<Worktree>,
     read_gen: Option<u64>,
 ) {
+    // Checkouts outside the repo aren't covered by `git worktree list`, so
+    // their branch is read here (before taking the lock).
+    for w in wts.iter_mut().filter(|w| w.branch.is_empty()) {
+        if w.kind == RowKind::External {
+            w.branch = git::head_branch(&w.path);
+        }
+    }
     let mut d = data.lock().unwrap();
     match read_gen {
         None => {
@@ -148,12 +156,15 @@ fn gather_all(root: &str, data: &Arc<Mutex<DashboardData>>, cfg: &SharedCfg) {
     let on = c.enabled_widgets();
     let has = |k: WidgetKind| on.contains(&k);
 
-    if has(WidgetKind::Worktrees) || has(WidgetKind::Jobs) {
+    let overview = has(WidgetKind::Overview);
+    if overview || has(WidgetKind::Worktrees) || has(WidgetKind::Jobs) {
         let mut wts = git::gather_worktrees(root);
-        if c.worktrees.pull_requests && has(WidgetKind::Worktrees) {
-            let open = prs::open_prs(root);
+        let mut open = Vec::new();
+        if c.worktrees.pull_requests && (overview || has(WidgetKind::Worktrees)) {
+            open = prs::open_prs(root);
             prs::attach(&mut wts, &open, prs::has_commits_beyond);
         }
+        data.lock().unwrap().open_prs = open;
         let live = { data.lock().unwrap().live.clone() };
         let now = chrono::Utc::now().timestamp();
         let (jobs, wts) = link(gather_agents(&c), &live, wts, &link_cfg(root, &c), now);
@@ -232,7 +243,12 @@ pub fn spawn(root: String, data: Arc<Mutex<DashboardData>>, cfg: SharedCfg) -> A
         let mut tick: u32 = 0;
         while !s.load(Ordering::Relaxed) {
             let on = { cfg3.lock().unwrap().enabled_widgets() };
-            if on.contains(&WidgetKind::Jobs) || on.contains(&WidgetKind::Worktrees) {
+            let agents = [
+                WidgetKind::Overview,
+                WidgetKind::Jobs,
+                WidgetKind::Worktrees,
+            ];
+            if agents.iter().any(|k| on.contains(k)) {
                 if tick.is_multiple_of(3) {
                     let live = crate::collect::agents::gather_live();
                     data3.lock().unwrap().live = live;
