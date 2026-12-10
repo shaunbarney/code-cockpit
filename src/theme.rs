@@ -40,6 +40,13 @@ impl Theme {
     pub fn dim_style(&self) -> Style {
         Style::new().fg(self.dim)
     }
+    /// Text matched by the `/` search (overrides the selected row's reverse).
+    pub fn search_match(&self) -> Style {
+        Style::new()
+            .fg(Color::Black)
+            .bg(self.warn)
+            .remove_modifier(Modifier::REVERSED)
+    }
     /// Table header rows: quiet, so the data reads first.
     pub fn header(&self) -> Style {
         Style::new().fg(self.dim).add_modifier(Modifier::BOLD)

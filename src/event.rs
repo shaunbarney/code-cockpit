@@ -39,6 +39,13 @@ pub enum Action {
     Back,
     Help,
     Settings,
+    Search,
+    NextMatch,
+    PrevMatch,
+    Top,
+    Bottom,
+    HalfPageDown,
+    HalfPageUp,
     None,
 }
 
@@ -47,7 +54,21 @@ pub fn map_key(code: KeyCode, mods: KeyModifiers) -> Action {
     if code == KeyCode::Char('c') && mods.contains(KeyModifiers::CONTROL) {
         return Action::Quit;
     }
+    if mods.contains(KeyModifiers::CONTROL) {
+        return match code {
+            KeyCode::Char('d') | KeyCode::Char('f') => Action::HalfPageDown,
+            KeyCode::Char('u') | KeyCode::Char('b') => Action::HalfPageUp,
+            _ => Action::None,
+        };
+    }
     match code {
+        KeyCode::Char('/') => Action::Search,
+        KeyCode::Char('n') => Action::NextMatch,
+        KeyCode::Char('N') => Action::PrevMatch,
+        KeyCode::Char('G') | KeyCode::End => Action::Bottom,
+        KeyCode::Home => Action::Top,
+        KeyCode::PageDown => Action::HalfPageDown,
+        KeyCode::PageUp => Action::HalfPageUp,
         KeyCode::Char('q') => Action::Quit,
         KeyCode::Esc => Action::Back,
         KeyCode::Char('r') => Action::Refresh,
@@ -55,10 +76,8 @@ pub fn map_key(code: KeyCode, mods: KeyModifiers) -> Action {
         KeyCode::BackTab => Action::FocusPrev,
         KeyCode::Right | KeyCode::Char('l') => Action::FocusRight,
         KeyCode::Left | KeyCode::Char('h') => Action::FocusLeft,
-        KeyCode::Up => Action::FocusUp,
-        KeyCode::Down => Action::FocusDown,
-        KeyCode::Char('k') => Action::Up,
-        KeyCode::Char('j') => Action::Down,
+        KeyCode::Up | KeyCode::Char('k') => Action::FocusUp,
+        KeyCode::Down | KeyCode::Char('j') => Action::FocusDown,
         KeyCode::Char('e') => Action::Expand,
         KeyCode::Enter => Action::Drill,
         KeyCode::Char('?') => Action::Help,
@@ -308,8 +327,75 @@ fn arrow_in_dashboard(app: &mut App, down: bool) {
     }
 }
 
+/// Rows moved by `Ctrl-d` / `Ctrl-u`.
+const HALF_PAGE: isize = 10;
+
+/// Move the cursor of whatever is on screen by `delta` rows, clamped to its
+/// ends (`isize::MIN` / `MAX` = top / bottom).
+fn jump(app: &mut App, delta: isize) {
+    let to = |cur: usize, len: usize| {
+        (cur as isize)
+            .saturating_add(delta)
+            .clamp(0, len.saturating_sub(1) as isize) as usize
+    };
+    match &app.view {
+        View::Detail(Detail::Worktree) => {
+            let row = to(app.detail_table.selected().unwrap_or(0), wt_file_count(app));
+            app.detail_table.select(Some(row));
+        }
+        View::Detail(Detail::Cost) => {
+            let n = app
+                .data
+                .lock()
+                .unwrap()
+                .usage
+                .as_ref()
+                .map_or(0, |u| u.by_model.len());
+            let row = to(app.detail_table.selected().unwrap_or(0), n);
+            app.detail_table.select(Some(row));
+        }
+        View::Detail(_) => {
+            // Views without a known line count just scroll by the delta.
+            let n = match crate::search::detail_lines(app).len() {
+                0 if delta == isize::MAX => return,
+                0 => u16::MAX as usize,
+                n => n,
+            };
+            app.detail_scroll = to(app.detail_scroll as usize, n).min(u16::MAX as usize) as u16;
+        }
+        _ => {
+            let n = row_count(app, app.focus);
+            if n > 0 {
+                let st = app.focus_ui_mut();
+                let row = to(st.table.selected().unwrap_or(0), n);
+                st.table.select(Some(row));
+            }
+        }
+    }
+}
+
+/// One key press: the settings panel or search prompt takes it if open,
+/// otherwise it's a normal-mode command.
+fn handle_key(app: &mut App, code: KeyCode, mods: KeyModifiers, root: &str) {
+    if app.settings.is_some() {
+        // Modal: the panel owns the keyboard while it's open.
+        apply_settings(app, settings::map_key(code, mods), root);
+    } else if app.search.as_ref().is_some_and(|s| s.typing) {
+        crate::search::type_key(app, code, mods);
+    } else if code == KeyCode::Char('g') && !mods.contains(KeyModifiers::CONTROL) {
+        // `gg` — the first `g` waits for the second.
+        if std::mem::replace(&mut app.pending_g, true) {
+            app.pending_g = false;
+            apply(app, Action::Top, root);
+        }
+    } else {
+        app.pending_g = false;
+        apply(app, map_key(code, mods), root);
+    }
+}
+
 /// In-widget "up": detail row-select / scroll, or dashboard table row-select.
-/// Driven by `k`, and by the arrow keys when not on the dashboard grid.
+/// Driven by `k`/Up off the dashboard grid, and by the scroll wheel.
 fn select_up(app: &mut App) {
     match &app.view {
         View::Detail(Detail::Worktree) | View::Detail(Detail::Cost) => {
@@ -391,16 +477,31 @@ fn apply(app: &mut App, action: Action, root: &str) {
                 select_down(app);
             }
         }
+        // h/l move across widgets; inside a view they're back/open.
         Action::FocusLeft => {
             if matches!(app.view, View::Dashboard) {
                 focus_dir(app, Dir::Left);
+            } else {
+                app.back();
             }
         }
         Action::FocusRight => {
             if matches!(app.view, View::Dashboard) {
                 focus_dir(app, Dir::Right);
+            } else {
+                apply(app, Action::Drill, root);
             }
         }
+        Action::Search => {
+            app.show_help = false;
+            crate::search::open(app);
+        }
+        Action::NextMatch => crate::search::step(app, true),
+        Action::PrevMatch => crate::search::step(app, false),
+        Action::Top => jump(app, isize::MIN),
+        Action::Bottom => jump(app, isize::MAX),
+        Action::HalfPageDown => jump(app, HALF_PAGE),
+        Action::HalfPageUp => jump(app, -HALF_PAGE),
         Action::Up => select_up(app),
         Action::Down => select_down(app),
         Action::Expand => app.expand_focused(),
@@ -408,6 +509,8 @@ fn apply(app: &mut App, action: Action, root: &str) {
         Action::Back => {
             if app.show_help {
                 app.show_help = false;
+            } else if app.search.take().is_some() {
+                // First Esc drops the search highlight (vim's `:noh`).
             } else {
                 app.back();
             }
@@ -595,13 +698,7 @@ fn event_loop<B: ratatui::backend::Backend>(
         if event::poll(Duration::from_millis(250))? {
             match event::read()? {
                 Event::Key(k) if k.kind == KeyEventKind::Press => {
-                    if app.settings.is_some() {
-                        // Modal: the panel owns the keyboard while it's open.
-                        apply_settings(app, settings::map_key(k.code, k.modifiers), root);
-                    } else {
-                        let a = map_key(k.code, k.modifiers);
-                        apply(app, a, root);
-                    }
+                    handle_key(app, k.code, k.modifiers, root);
                 }
                 Event::Mouse(m) => handle_mouse(app, m, root),
                 Event::Resize(_, _) => last_rev = u64::MAX, // force a redraw next iteration
@@ -641,7 +738,7 @@ mod tests {
             map_key(KeyCode::Enter, KeyModifiers::NONE),
             Action::Drill
         ));
-        // Arrows move focus between widgets; j/k select rows within one.
+        // j/k are the arrows, vim-style.
         assert!(matches!(
             map_key(KeyCode::Down, KeyModifiers::NONE),
             Action::FocusDown
@@ -652,11 +749,11 @@ mod tests {
         ));
         assert!(matches!(
             map_key(KeyCode::Char('j'), KeyModifiers::NONE),
-            Action::Down
+            Action::FocusDown
         ));
         assert!(matches!(
             map_key(KeyCode::Char('k'), KeyModifiers::NONE),
-            Action::Up
+            Action::FocusUp
         ));
     }
 
@@ -734,6 +831,55 @@ mod tests {
         apply(&mut app, Action::FocusDown, ".");
         apply(&mut app, Action::FocusDown, ".");
         assert_eq!(app.focus, WidgetKind::Jobs);
+    }
+
+    #[test]
+    fn vim_motions_and_search_through_the_key_handler() {
+        use crate::collect::git::Worktree;
+        let mut app = App::new(Theme::default());
+        app.data.lock().unwrap().worktrees = (0..30)
+            .map(|i| Worktree {
+                name: format!("wt-{i}"),
+                ..Worktree::default()
+            })
+            .collect();
+        app.focus = WidgetKind::Worktrees;
+        let press = |app: &mut App, c: char, mods| handle_key(app, KeyCode::Char(c), mods, ".");
+        let row = |app: &App| {
+            app.ui
+                .get(&WidgetKind::Worktrees)
+                .and_then(|u| u.table.selected())
+        };
+        let none = KeyModifiers::NONE;
+        press(&mut app, 'G', KeyModifiers::SHIFT);
+        assert_eq!(row(&app), Some(29));
+        press(&mut app, 'g', none);
+        assert_eq!(row(&app), Some(29), "one g only arms");
+        press(&mut app, 'g', none);
+        assert_eq!(row(&app), Some(0));
+        press(&mut app, 'd', KeyModifiers::CONTROL);
+        assert_eq!(row(&app), Some(10));
+        press(&mut app, 'u', KeyModifiers::CONTROL);
+        assert_eq!(row(&app), Some(0));
+        press(&mut app, 'j', none);
+        assert_eq!(row(&app), Some(1));
+
+        // While the prompt is open, command letters are just text.
+        press(&mut app, '/', none);
+        for c in "wt-2".chars() {
+            press(&mut app, c, none);
+        }
+        press(&mut app, 'q', none);
+        assert!(!app.should_quit);
+        handle_key(&mut app, KeyCode::Backspace, none, ".");
+        handle_key(&mut app, KeyCode::Enter, none, ".");
+        assert_eq!(row(&app), Some(2));
+        press(&mut app, 'n', none);
+        assert_eq!(row(&app), Some(20));
+        press(&mut app, 'N', KeyModifiers::SHIFT);
+        assert_eq!(row(&app), Some(2));
+        handle_key(&mut app, KeyCode::Esc, none, ".");
+        assert!(app.search.is_none());
     }
 
     #[test]

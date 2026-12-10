@@ -15,6 +15,7 @@ pub mod graph;
 pub mod layout;
 pub mod refresh;
 pub mod render;
+pub mod search;
 pub mod settings;
 pub mod theme;
 pub mod trend;

@@ -9,6 +9,20 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 No release has been cut since 0.1.1; this is everything on `main`.
 
+### Added
+
+- **`/` search**, vim-style: jumps as you type, highlights every match, `n` / `N`
+  walk them, `Esc` cancels. Searches all dashboard tables at once, or the open
+  job timeline, diff, log or file list.
+- **Vim motions**: `gg` / `G`, `Ctrl-d` / `Ctrl-u`, and `h` / `l` as back / open
+  inside a detail view. `j` / `k` now behave exactly like `↓` / `↑`.
+
+### Fixed
+
+- Named Codex threads that Codex had unloaded showed as `done` and sank to the
+  bottom of Jobs, often below the fold; they now show as `idle`.
+- A Codex session with a very large log could be missing altogether.
+
 ### Changed
 
 - **↑/↓ move the row selection** in the focused table on the dashboard (as the

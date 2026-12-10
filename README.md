@@ -121,19 +121,37 @@ code-cockpit --help
 
 ### Keys
 
+Controls are vim-style, and the arrow keys work too.
+
 | Key | Action |
 |-----|--------|
-| `Tab` / `←` `→` / `h` `l` | Move focus between widgets |
-| `↑` `↓` / `j` `k` | Select a row, or scroll inside a detail/diff view |
+| `j` `k` / `↓` `↑` | Move down / up a row, crossing into the next widget at the edge; scroll inside a detail view |
+| `h` `l` / `←` `→` | Move focus between widgets; inside a detail view, back / open |
+| `gg` / `G` | Jump to the top / bottom (`Home` / `End`) |
+| `Ctrl-d` / `Ctrl-u` | Half a page down / up (`PageDown` / `PageUp`, `Ctrl-f` / `Ctrl-b`) |
+| `/` | **Search** |
+| `n` / `N` | Next / previous match |
 | `Enter` / click | Drill into the focused row/widget (worktree · job · container · cost · ports · repo) |
+| `Esc` | Clear the search, back out of a view, close help |
+| `Tab` | Cycle focus |
 | `e` | Expand the focused widget to full screen |
 | `s` / `,` | Open **settings** — choose which widgets show, their order, and what Jobs/Worktrees list |
 | `r` | Refresh now |
 | `?` | Toggle the help overlay |
-| `Esc` | Back out of a detail view / close help |
 | `q` / `Ctrl-C` | Quit |
 
 The mouse works too — click a widget to focus it, click a row to select it, and scroll to move the selection or a diff.
+
+### Search
+
+Press `/` and start typing. The cursor jumps to the first match as you type and every match is highlighted.
+
+- `Enter` keeps the search, then `n` / `N` walk the matches; `Enter` again opens the one you're on.
+- `Esc` cancels and puts the cursor back where it was.
+- While typing, `↑` `↓` step through matches, `Ctrl-w` deletes a word and `Ctrl-u` clears.
+- Lowercase queries ignore case; add a capital to make it case-sensitive.
+
+On the dashboard it searches every table at once — agent name, stage, model, tool, worktree, branch, PR (`#212`) or what the agent is doing — so `/needs` takes you to whoever is waiting on you, and `/grok` to your Grok sessions. Inside a job timeline, diff, container log or a worktree's file list, it searches that view.
 
 ## Settings
 

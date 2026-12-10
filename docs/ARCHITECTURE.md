@@ -52,7 +52,15 @@ rows it added on an earlier pass (the `main` and `↗` rows). See
 
 `View` is `Dashboard | Expanded(widget) | Detail(detail)`. `App::back()` pops
 `Diff → Worktree → Dashboard`. Input is a pure `map_key(code, mods) -> Action`
-followed by `apply(app, action)`. The mouse uses a per-frame hit map
+followed by `apply(app, action)`. `handle_key` sits in front of it and hands the
+key to the settings panel or the `/` prompt when one is open, and holds the first
+`g` of `gg`.
+
+Search (`search.rs`) matches on each row's underlying data rather than the screen,
+so text cut off by a narrow column is still found. Highlighting is a pass over the
+rendered buffer after the view is drawn, so no widget needs to know about it.
+
+The mouse uses a per-frame hit map
 (`FrameRects`) written by the renderer.
 
 The settings panel (`settings.rs`, `render/settings.rs`) is a modal that owns the
@@ -86,6 +94,7 @@ src/
   main.rs, lib.rs        CLI entry, library root
   app.rs                 App, DashboardData, View, settings state
   event.rs               run loop, key/mouse routing
+  search.rs              the vim-style `/` search
   refresh.rs             background threads, publish_*, gather_agents
   config.rs, settings.rs config load/save, settings logic
   layout.rs, widget.rs   size bands and grid placement, widget identity

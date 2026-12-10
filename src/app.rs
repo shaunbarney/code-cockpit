@@ -145,6 +145,10 @@ pub struct App {
     pub last_wt_idx: Option<usize>,
     pub wt_detail: Option<crate::collect::git_detail::WorktreeDetail>,
     pub container_logs: Vec<String>,
+    /// The `/` search: being typed, or confirmed and walked with `n` / `N`.
+    pub search: Option<crate::search::Search>,
+    /// A `g` was pressed and a second one will jump to the top (`gg`).
+    pub pending_g: bool,
 }
 
 impl App {
@@ -177,6 +181,8 @@ impl App {
             last_wt_idx: None,
             wt_detail: None,
             container_logs: Vec::new(),
+            search: None,
+            pending_g: false,
         }
     }
     /// The widgets focus can land on: what the last frame actually drew, or

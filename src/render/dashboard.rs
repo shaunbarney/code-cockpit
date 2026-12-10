@@ -14,6 +14,9 @@ use crate::widget::WidgetKind;
 
 pub fn render(f: &mut Frame, app: &mut App) {
     draw_content(f, app);
+    if app.search.is_some() {
+        draw_search(f, app);
+    }
     if app.show_help {
         draw_help(f, f.area(), &app.theme.clone());
     }
@@ -22,9 +25,59 @@ pub fn render(f: &mut Frame, app: &mut App) {
     }
 }
 
+/// Highlight the matches and put the search prompt over the bottom line.
+fn draw_search(f: &mut Frame, app: &App) {
+    use ratatui::style::Style;
+    use ratatui::text::Span;
+    let Some(s) = app.search.as_ref() else {
+        return;
+    };
+    let area = f.area();
+    if area.height < 2 {
+        return;
+    }
+    let body = Rect {
+        height: area.height - 1,
+        ..area
+    };
+    let line = Rect {
+        y: area.y + area.height - 1,
+        height: 1,
+        ..area
+    };
+    let t = &app.theme;
+    crate::search::highlight(f.buffer_mut(), body, &s.query, t.search_match());
+
+    let (at, total) = crate::search::count(app);
+    let mut spans = vec![
+        Span::styled("  /", Style::new().fg(t.accent)),
+        Span::raw(s.query.clone()),
+    ];
+    if s.typing {
+        spans.push(Span::styled("█", Style::new().fg(t.accent)));
+    }
+    if !s.query.is_empty() {
+        spans.push(if total == 0 {
+            Span::styled("   no match", Style::new().fg(t.err))
+        } else if at == 0 {
+            Span::styled(format!("   {total} matches"), t.dim_style())
+        } else {
+            Span::styled(format!("   {at}/{total}"), t.dim_style())
+        });
+    }
+    let hint = if s.typing {
+        "   ⏎ keep · ↑↓ next match · esc cancel"
+    } else {
+        "   n next · N previous · ⏎ open · esc clear"
+    };
+    spans.push(Span::styled(hint, t.dim_style()));
+    f.render_widget(Clear, line);
+    f.render_widget(Paragraph::new(Line::from(spans)), line);
+}
+
 fn draw_help(f: &mut Frame, area: Rect, theme: &Theme) {
-    const W: u16 = 44;
-    const H: u16 = 12;
+    const W: u16 = 52;
+    const H: u16 = 16;
     let x = area.x + area.width.saturating_sub(W) / 2;
     let y = area.y + area.height.saturating_sub(H) / 2;
     let w = W.min(area.width);
@@ -37,14 +90,19 @@ fn draw_help(f: &mut Frame, area: Rect, theme: &Theme) {
     };
 
     let text = concat!(
-        "  ↑ ↓ ← →        move between widgets\n",
+        "  j k  ↑ ↓       move down / up\n",
+        "  h l  ← →       widgets left / right\n",
+        "  gg  G          top / bottom\n",
+        "  Ctrl-d Ctrl-u  half a page down / up\n",
+        "  /              search\n",
+        "  n  N           next / previous match\n",
+        "  Enter  l       open (l inside a detail view)\n",
+        "  Esc  h         back / clear search\n",
         "  Tab            cycle focus\n",
-        "  j / k          select row in table\n",
-        "  Enter          drill in\n",
         "  e              expand widget\n",
         "  s              settings: choose widgets\n",
         "  r              refresh now\n",
-        "  ?  help    Esc  back\n",
+        "  ?              help\n",
         "  q              quit",
     );
 
@@ -112,15 +170,7 @@ fn draw_content(f: &mut Frame, app: &mut App) {
             let job_opt = { app.data.lock().unwrap().jobs.get(idx).cloned() };
             match job_opt {
                 Some(job) => {
-                    let events = match (job.tool, job.transcript.as_deref()) {
-                        (crate::collect::jobs::Tool::Codex, Some(rollout)) => {
-                            crate::collect::codex::read_timeline(rollout, 200)
-                        }
-                        (crate::collect::jobs::Tool::Grok, Some(updates)) => {
-                            crate::collect::grok::read_timeline(updates, 200)
-                        }
-                        _ => crate::collect::jobs::read_timeline(&job.id, 200),
-                    };
+                    let events = crate::collect::jobs::timeline_for(&job);
                     crate::render::detail::job::render(
                         f,
                         outer[0],
@@ -513,7 +563,8 @@ fn footer(f: &mut Frame, area: ratatui::layout::Rect, app: &App) {
     let say = |s: &'static str| Span::styled(s, t.dim_style());
     let mut spans = vec![Span::styled(format!("  {n} worktrees   "), t.dim_style())];
     for (k, what) in [
-        ("↑↓", " select  "),
+        ("j k", " move  "),
+        ("/", " search  "),
         ("⏎", " open  "),
         ("tab", " focus  "),
         ("e", " expand  "),

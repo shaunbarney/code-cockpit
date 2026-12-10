@@ -390,6 +390,16 @@ pub fn parse_timeline(s: &str) -> Vec<JobEvent> {
         .collect()
 }
 
+/// The recent timeline of an agent, whichever tool it runs in.
+pub fn timeline_for(job: &Job) -> Vec<JobEvent> {
+    const TAIL: usize = 200;
+    match (job.tool, job.transcript.as_deref()) {
+        (Tool::Codex, Some(rollout)) => crate::collect::codex::read_timeline(rollout, TAIL),
+        (Tool::Grok, Some(updates)) => crate::collect::grok::read_timeline(updates, TAIL),
+        _ => read_timeline(&job.id, TAIL),
+    }
+}
+
 /// Read the last `tail` events of a job's timeline (empty on IO failure).
 pub fn read_timeline(job_id: &str, tail: usize) -> Vec<JobEvent> {
     let Some(home) = claude_home() else {
