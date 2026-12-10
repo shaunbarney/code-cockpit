@@ -31,6 +31,11 @@ fewer rows, never an error.
 Codex and Grok sessions are listed while open and for 7 days after their last
 activity. Sub-agent threads are folded into the session that spawned them.
 
+A thread you **named in the Codex TUI** is treated as one of your agents for those
+7 days even when no process holds its file: Codex's app-server unloads inactive
+threads but still lists them in its Command Center. It shows as `idle` (or
+`needs you` if it ended on a question), not `done`.
+
 ## Stages
 
 **Agent stage** (the Jobs table): `needs you`, `working`, `idle`, `failed`, `done`,
@@ -46,7 +51,8 @@ itself. Codex and Grok don't, so for an *open* session it is inferred from:
 - model calls that gave up (Grok: spending or rate limit, `retry_state`);
 - a Grok goal that paused itself (not one you paused).
 
-A closed session is never `needs you`: there's nobody to answer.
+A closed session is never `needs you`: there's nobody to answer. (A named Codex
+thread isn't closed in this sense; see above.)
 
 **Worktree stage** (the Worktrees table): `needs you`, `working`, `review` (an agent
 finished and left unmerged work), `parked` (unmerged, no agent, recently touched),

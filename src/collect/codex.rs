@@ -55,6 +55,8 @@ pub struct Summary {
     pub created_at: Option<i64>,
     /// A thread spawned by another Codex session, not one you started.
     pub subagent: bool,
+    /// What started it: `codex-tui`, `codex_exec`, an app embedding Codex, …
+    pub originator: String,
     pub model: String,
     pub effort: String,
     /// A turn has started and not yet finished.
@@ -180,6 +182,7 @@ pub fn fold(s: &mut Summary, line: &str) {
         ("session_meta", _) if s.id.is_empty() => {
             s.id = str_at(p, "id").to_string();
             s.origin_cwd = str_at(p, "cwd").to_string();
+            s.originator = str_at(p, "originator").to_string();
             set(&mut s.cwd, str_at(p, "cwd"));
             s.created_at = iso_to_epoch(str_at(p, "timestamp"))
                 .or_else(|| iso_to_epoch(str_at(&v, "timestamp")));
@@ -309,12 +312,17 @@ pub fn to_job(
     now: i64,
 ) -> Job {
     let age = now - mtime;
+    // A thread you named in the Codex TUI is one of your agents: Codex keeps it
+    // in its Command Center ("Inactive") after the app-server unloads the file,
+    // so no open file doesn't mean it's finished.
+    let kept = s.originator == "codex-tui" && name.is_some_and(|n| !n.trim().is_empty());
     // What it's waiting on you for, if anything (only meaningful while open).
     let question = || super::jobs::question_in(&s.final_text);
     let needs = match (s.turn_open, live) {
         (true, Some(true)) | (true, None) if s.approval.is_some() => s.approval.clone(),
         (false, Some(true)) if s.aborted => Some(format!("turn {} — waiting for you", s.outcome)),
         (false, Some(true)) => question(),
+        (false, _) if kept => question(),
         _ => None,
     };
     let state = match (s.turn_open, live) {
@@ -326,6 +334,7 @@ pub fn to_job(
         (true, None) if age > 900 => "stopped",
         (true, _) => "working",
         (false, Some(true)) => "idle",
+        (false, _) if kept => "idle",
         (false, _) => "done",
     };
     let short_id: String =
@@ -530,7 +539,13 @@ pub fn gather_in(home: &Path, live: Option<&HashSet<PathBuf>>, now: i64) -> Vec<
             continue;
         };
         // No identity, a sub-agent, or a session nothing was ever asked of.
-        if s.id.is_empty() || s.subagent || (s.turns == 0 && s.first_user.is_empty()) {
+        // A name or an agent message counts: in a very large rollout the turn
+        // starts can all be older than the part that gets read.
+        let unused = s.turns == 0
+            && s.first_user.is_empty()
+            && s.last_agent.is_empty()
+            && !names.contains_key(&s.id);
+        if s.id.is_empty() || s.subagent || unused {
             continue;
         }
         let mut job = to_job(
@@ -614,6 +629,48 @@ mod tests {
 
     const META: &str = r#"{"timestamp":"2026-12-09T00:57:23.638Z","type":"session_meta","payload":{"id":"01a2584b-2ba3","timestamp":"2026-12-09T00:54:11.300Z","cwd":"/r","originator":"codex-tui","source":"vscode","thread_source":"user","git":{"branch":"main"}}}"#;
     const SUB_META: &str = r#"{"type":"session_meta","payload":{"id":"sub-1","cwd":"/r","source":{"subagent":{"thread_spawn":{"parent_thread_id":"01a2584b-2ba3"}}},"thread_source":"subagent","agent_nickname":"Kepler"}}"#;
+
+    #[test]
+    fn a_named_tui_thread_stays_listed_as_idle_after_codex_unloads_it() {
+        let mut s = Summary::default();
+        fold(&mut s, META);
+        fold(
+            &mut s,
+            r#"{"type":"event_msg","payload":{"type":"task_started"}}"#,
+        );
+        fold(
+            &mut s,
+            r#"{"type":"event_msg","payload":{"type":"task_complete","last_agent_message":"Blocked awaiting integration."}}"#,
+        );
+        let job = |s: &Summary, name| to_job(s, Path::new("/x"), 0, Some(false), name, 50_000);
+        assert_eq!(job(&s, Some("CodeScanningSecurity")).state, "idle");
+        // Unnamed, or run by something other than the TUI: closed means done.
+        assert_eq!(job(&s, None).state, "done");
+        s.originator = "codex_exec".into();
+        assert_eq!(job(&s, Some("probe")).state, "done");
+    }
+
+    #[test]
+    fn a_named_thread_with_no_turn_start_in_view_is_still_listed() {
+        let home = std::env::temp_dir().join(format!("cockpit-codex-big-{}", std::process::id()));
+        let now = chrono::Utc::now();
+        let day = home
+            .join("sessions")
+            .join(now.format("%Y/%m/%d").to_string());
+        std::fs::create_dir_all(&day).unwrap();
+        // Only the identity line survives; the turns were beyond the read cap.
+        std::fs::write(day.join("rollout-big.jsonl"), format!("{META}\n")).unwrap();
+        assert!(gather_in(&home, None, now.timestamp()).is_empty());
+        std::fs::write(
+            home.join("session_index.jsonl"),
+            r#"{"id":"01a2584b-2ba3","thread_name":"VoiceIN/OUT"}"#,
+        )
+        .unwrap();
+        let jobs = gather_in(&home, None, now.timestamp());
+        std::fs::remove_dir_all(&home).ok();
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].name, "VoiceIN/OUT");
+    }
 
     fn turn_ctx(cwd: &str, model: &str) -> String {
         format!(
@@ -918,11 +975,11 @@ mod tests {
         let jobs = gather_in(&home, Some(&live), now);
         assert_eq!(jobs[0].stage(), AgentStage::Idle);
         assert_eq!(jobs[0].doing(), "All checked.");
-        // Closed now: done, and still listed because it's recent.
+        // Unloaded now: a named thread stays one of your agents, idle.
         let closed = HashSet::new();
         assert_eq!(
             gather_in(&home, Some(&closed), now)[0].stage(),
-            AgentStage::Done
+            AgentStage::Idle
         );
         // A week and a bit later it has aged out — unless it's open again.
         let later = now + RECENT_SECS + 3 * 86_400;
