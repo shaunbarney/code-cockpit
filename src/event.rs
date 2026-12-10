@@ -274,6 +274,40 @@ fn focus_dir(app: &mut App, dir: Dir) {
     }
 }
 
+/// Up/Down on the dashboard: move the row selection inside the focused table,
+/// and only at its first/last row hand focus to the widget above/below
+/// (selecting the row nearest the one you came from). Widgets that aren't
+/// tables, or are empty, just pass focus on.
+fn arrow_in_dashboard(app: &mut App, down: bool) {
+    let n = row_count(app, app.focus);
+    let cur = app.ui.get(&app.focus).and_then(|u| u.table.selected());
+    let can_move = is_table_widget(app.focus)
+        && n > 0
+        && match (down, cur) {
+            (true, None) => true,
+            (true, Some(i)) => i + 1 < n,
+            (false, None) => false,
+            (false, Some(i)) => i > 0,
+        };
+    if can_move {
+        if cur.is_none() {
+            app.focus_ui_mut().table.select(Some(0));
+        } else {
+            move_selection(app, down);
+        }
+        return;
+    }
+    let before = app.focus;
+    focus_dir(app, if down { Dir::Down } else { Dir::Up });
+    if app.focus != before && is_table_widget(app.focus) {
+        let m = row_count(app, app.focus);
+        if m > 0 {
+            let row = if down { 0 } else { m - 1 };
+            app.focus_ui_mut().table.select(Some(row));
+        }
+    }
+}
+
 /// In-widget "up": detail row-select / scroll, or dashboard table row-select.
 /// Driven by `k`, and by the arrow keys when not on the dashboard grid.
 fn select_up(app: &mut App) {
@@ -345,14 +379,14 @@ fn apply(app: &mut App, action: Action, root: &str) {
         Action::FocusPrev => app.focus_prev(),
         Action::FocusUp => {
             if matches!(app.view, View::Dashboard) {
-                focus_dir(app, Dir::Up);
+                arrow_in_dashboard(app, false);
             } else {
                 select_up(app);
             }
         }
         Action::FocusDown => {
             if matches!(app.view, View::Dashboard) {
-                focus_dir(app, Dir::Down);
+                arrow_in_dashboard(app, true);
             } else {
                 select_down(app);
             }
@@ -659,6 +693,49 @@ mod tests {
         apply(&mut app, Action::FocusLeft, ".");
         assert_eq!(app.focus, WidgetKind::Worktrees);
     }
+    #[test]
+    fn arrows_walk_rows_then_cross_to_next_widget() {
+        use crate::collect::git::Worktree;
+        let mut app = App::new(Theme::default());
+        app.data.lock().unwrap().worktrees = vec![Worktree::default(), Worktree::default()];
+        app.rects.widgets = vec![
+            (
+                WidgetKind::Worktrees,
+                Rect {
+                    x: 0,
+                    y: 0,
+                    width: 40,
+                    height: 10,
+                },
+            ),
+            (
+                WidgetKind::Jobs,
+                Rect {
+                    x: 0,
+                    y: 10,
+                    width: 40,
+                    height: 10,
+                },
+            ),
+        ];
+        app.focus = WidgetKind::Worktrees;
+        let sel = |a: &App| {
+            a.ui.get(&WidgetKind::Worktrees)
+                .and_then(|u| u.table.selected())
+        };
+        apply(&mut app, Action::FocusDown, ".");
+        assert_eq!((app.focus, sel(&app)), (WidgetKind::Worktrees, Some(0)));
+        apply(&mut app, Action::FocusDown, ".");
+        assert_eq!((app.focus, sel(&app)), (WidgetKind::Worktrees, Some(1)));
+        apply(&mut app, Action::FocusUp, ".");
+        assert_eq!((app.focus, sel(&app)), (WidgetKind::Worktrees, Some(0)));
+        // First row + up: nothing above, focus stays; last row + down: Jobs is empty
+        // so focus still moves to it.
+        apply(&mut app, Action::FocusDown, ".");
+        apply(&mut app, Action::FocusDown, ".");
+        assert_eq!(app.focus, WidgetKind::Jobs);
+    }
+
     #[test]
     fn s_opens_settings_and_closes_help() {
         assert!(matches!(

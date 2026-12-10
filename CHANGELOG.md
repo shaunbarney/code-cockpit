@@ -11,6 +11,10 @@ No release has been cut since 0.1.1; this is everything on `main`.
 
 ### Changed
 
+- **↑/↓ move the row selection** in the focused table on the dashboard (as the
+  footer always said), and only cross to the neighbouring widget at the first or
+  last row. Before, they jumped between widgets, so you couldn't scroll a list
+  after pressing Enter on it. ←/→ still move focus sideways.
 - **Renamed from `claude-cockpit` to `code-cockpit`**: it now tracks more than
   Claude Code. The binary is `code-cockpit`; the old `claude-cockpit.toml` and
   `~/.config/claude-cockpit/config.toml` are still read, after the new names.
