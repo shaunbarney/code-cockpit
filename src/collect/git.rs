@@ -95,6 +95,8 @@ pub struct Worktree {
     /// The branch adds nothing the base branch (`origin/main`, else `main`)
     /// doesn't already have — i.e. it was merged, squash-merged, or never diverged.
     pub landed: bool,
+    /// The branch's open pull request, from `collect::prs`.
+    pub pr: Option<crate::collect::prs::Pr>,
     // ── derived by `collect::link` from the agents list ──────────────────────
     /// Agents working in this worktree, most relevant first.
     pub agents: Vec<AgentRef>,

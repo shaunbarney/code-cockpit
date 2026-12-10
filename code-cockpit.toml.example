@@ -55,3 +55,4 @@ hide_finished_hours = 0      # drop done/failed/stopped agents after N hours (0 
 # How the Worktrees widget classifies a worktree's stage.
 [worktrees]
 stale_days = 3               # unmerged work with no live agent is "stale" after N quiet days
+pull_requests = true         # show whether each branch has an open PR ready to merge (needs `gh`)

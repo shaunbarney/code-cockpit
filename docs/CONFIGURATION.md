@@ -54,6 +54,7 @@ size caps how many fit (3 / 6 / all).
 | Key | Default | Meaning |
 |-----|---------|---------|
 | `stale_days` | `3` | Unmerged work with no agent, untouched this long, is `stale`. |
+| `pull_requests` | `true` | Show each branch's open PR and whether it's ready to merge. Runs `gh pr list` once a minute. |
 
 ### `discover_endpoints` and `[[endpoints]]` (Ports widget)
 

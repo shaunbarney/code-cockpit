@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-`code-cockpit` (formerly `claude-cockpit`) is a single-binary Rust TUI dashboard that surfaces git worktrees, coding agents (Claude Code background + interactive sessions, OpenAI Codex sessions, and Grok Build sessions) in one Jobs list, token/USD cost, rate-limit proximity, Docker, dev endpoints, and tool usage. It reads only local files (`~/.claude/…`, `~/.codex/sessions`, `~/.grok/sessions`, plus repo `docker-compose`/`Dockerfile`s for endpoint discovery) and standard CLIs (`git`, `docker`, `lsof`, and `claude agents --json` for live session status) — no daemon, no network for the core, **read-only** (it never kills a job, stops a container, or touches branches). Every data source is best-effort: a missing tool or file yields an empty widget, never a crash.
+`code-cockpit` (formerly `claude-cockpit`) is a single-binary Rust TUI dashboard that surfaces git worktrees, coding agents (Claude Code background + interactive sessions, OpenAI Codex sessions, and Grok Build sessions) in one Jobs list, token/USD cost, rate-limit proximity, Docker, dev endpoints, and tool usage. It reads only local files (`~/.claude/…`, `~/.codex/sessions`, `~/.grok/sessions`, plus repo `docker-compose`/`Dockerfile`s for endpoint discovery) and standard CLIs (`git`, `docker`, `lsof`, and `claude agents --json` for live session status) — no daemon; network only via `git fetch`, `gh pr list` and the price refresh; **read-only** (it never kills a job, stops a container, or touches branches). Every data source is best-effort: a missing tool or file yields an empty widget, never a crash.
 
 ## Commands
 
@@ -34,7 +34,7 @@ Adding a column or color to one path does **not** affect the other.
 
 ### Threading & data flow
 The UI thread owns `App` and runs `event_loop` (250 ms poll). It **redraws only when `DashboardData.rev` changes or input arrives** — every `publish_*` bumps `rev`, so an idle dashboard does no rendering work (background refreshes bump `rev` every 2–10 s, which keeps ages/countdowns ticking). `refresh::spawn` starts three background threads that gather collectors off the UI thread and publish into a shared `Arc<Mutex<DashboardData>>`:
-- **slow (10 s)**: `gather_all` — worktrees, LOC, jobs, activity, docker, endpoints. `git fetch` is throttled to every 6th tick (~60 s), not every 10 s.
+- **slow (10 s)**: `gather_all` — worktrees, LOC, jobs, activity, docker, endpoints. `git fetch` is throttled to every 6th tick (~60 s), not every 10 s. Open PRs come from `gh pr list` (`collect/prs.rs`, cached 60 s, `[worktrees] pull_requests`).
 - **fast (2 s)**: jobs only — the one widget that benefits from a tight cadence (live agent state). Every 3rd tick it also runs `claude agents --json` (`collect/agents.rs`) for live process status + interactive sessions. Each agent's model is read from the tail of its session transcript (`collect/model.rs`, cached, re-read at most every 10 s) because neither `state.json` nor the CLI reports it. Endpoint discovery stays on the slow thread (it walks the repo for docker files).
 - **cost (10 s)**: usage scan (also computes `RateStats` for the Rate widget) + tool-use scan (Tools widget) + skill scan (Skills widget — `~/.claude/skills`/plugins + project, with usage from `Skill` tool-use blocks); refreshes LiteLLM prices once, the first time Cost or Rate is enabled.
 

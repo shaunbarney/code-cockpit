@@ -10,6 +10,7 @@ use crate::collect::git::{self, Worktree};
 use crate::collect::jobs::{self, Job};
 use crate::collect::link::{link, LinkCfg};
 use crate::collect::loc::{self, LocRow};
+use crate::collect::prs;
 use crate::config::Config;
 use crate::widget::WidgetKind;
 
@@ -148,7 +149,11 @@ fn gather_all(root: &str, data: &Arc<Mutex<DashboardData>>, cfg: &SharedCfg) {
     let has = |k: WidgetKind| on.contains(&k);
 
     if has(WidgetKind::Worktrees) || has(WidgetKind::Jobs) {
-        let wts = git::gather_worktrees(root);
+        let mut wts = git::gather_worktrees(root);
+        if c.worktrees.pull_requests && has(WidgetKind::Worktrees) {
+            let open = prs::open_prs(root);
+            prs::attach(&mut wts, &open, prs::has_commits_beyond);
+        }
         let live = { data.lock().unwrap().live.clone() };
         let now = chrono::Utc::now().timestamp();
         let (jobs, wts) = link(gather_agents(&c), &live, wts, &link_cfg(root, &c), now);

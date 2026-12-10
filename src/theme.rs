@@ -40,6 +40,18 @@ impl Theme {
     pub fn dim_style(&self) -> Style {
         Style::new().fg(self.dim)
     }
+    /// Colour for an open PR: green can be merged, red is broken, yellow wants
+    /// something from you, grey is just waiting.
+    pub fn pr(&self, s: crate::collect::prs::PrState) -> Color {
+        use crate::collect::prs::PrState::*;
+        match s {
+            Ready => self.ok,
+            Failing | Conflicts => self.err,
+            Unpushed | ChangesRequested => self.warn,
+            NeedsReview => self.accent,
+            Running | Draft => self.dim,
+        }
+    }
     /// Text matched by the `/` search (overrides the selected row's reverse).
     pub fn search_match(&self) -> Style {
         Style::new()

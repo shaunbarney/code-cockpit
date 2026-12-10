@@ -69,8 +69,13 @@ fn widget_rows(app: &App, kind: WidgetKind) -> Vec<String> {
             .iter()
             .map(|w| {
                 let agents: Vec<&str> = w.agents.iter().map(|a| a.name.as_str()).collect();
+                let pr =
+                    w.pr.as_ref()
+                        .map(|p| format!("#{} {}", p.number, p.state.label()))
+                        .unwrap_or_default();
                 [
                     w.name.as_str(),
+                    &pr,
                     w.stage.label(),
                     &agents.join(" "),
                     &w.created_in,

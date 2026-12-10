@@ -12,6 +12,7 @@ pub mod loc;
 pub mod model;
 pub mod ports;
 pub mod pricing;
+pub mod prs;
 pub mod skills;
 pub mod tools;
 pub mod usage;

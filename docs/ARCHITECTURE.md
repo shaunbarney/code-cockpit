@@ -24,7 +24,7 @@ publish into a shared `Arc<Mutex<DashboardData>>`:
 
 | Thread | Cadence | Does |
 |---|---|---|
-| slow | 10 s (`git fetch` every ~60 s) | worktrees, lines of code, agents, docker, endpoints |
+| slow | 10 s (`git fetch` every ~60 s) | worktrees, open PRs (`gh`, cached 60 s), lines of code, agents, docker, endpoints |
 | fast | 2 s | re-reads agents and re-joins them to the last worktrees; every 3rd tick asks `claude agents --json` for live sessions |
 | cost | 10 s | usage + tool-use + skill scans, price refresh |
 

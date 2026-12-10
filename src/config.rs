@@ -78,11 +78,16 @@ pub struct WorktreesCfg {
     /// A worktree with unmerged work and no live agent is "stale" once nothing
     /// (commit, file edit, agent update) has touched it for this many days.
     pub stale_days: u64,
+    /// Ask GitHub (via `gh`) whether each branch has an open pull request.
+    pub pull_requests: bool,
 }
 
 impl Default for WorktreesCfg {
     fn default() -> Self {
-        WorktreesCfg { stale_days: 3 }
+        WorktreesCfg {
+            stale_days: 3,
+            pull_requests: true,
+        }
     }
 }
 

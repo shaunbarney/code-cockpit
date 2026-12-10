@@ -68,6 +68,23 @@ An agent is matched to its worktree by, in order: the worktree it recorded, the 
 
 Every agent at work shows up in Worktrees: besides the repo's worktrees there is a `main` row while an agent is working in the main checkout, and a `↗ <folder>` row for each outside checkout an agent is working in.
 
+### Open pull requests
+
+When a worktree's branch has an open PR, a **PR** column tells you whether it's finished and waiting to be merged. The Worktrees title counts the ones that are.
+
+| PR shows | Meaning |
+|----------|---------|
+| `#57 ready` | Checks passed, no conflicts, nothing outstanding — **merge it**. |
+| `#57 checks` | CI is still running. |
+| `#57 failing` | A check failed. |
+| `#57 conflicts` | It conflicts with the base branch. |
+| `#57 changes` | A reviewer asked for changes. |
+| `#57 review` | A required review hasn't happened yet. |
+| `#57 draft` | Still marked as a draft. |
+| `#57 unpushed` | The worktree has commits or edits the PR doesn't include, so it isn't finished. |
+
+This needs the [GitHub CLI](https://cli.github.com) (`gh`), signed in. It asks GitHub once a minute and only reads. Without `gh` the column simply doesn't appear; set `pull_requests = false` under `[worktrees]` to switch it off. Try `/ready` to jump between the PRs you can merge.
+
 ### Supported agents
 
 | Agent | Where it's read from | Stages |
@@ -196,6 +213,7 @@ hide_finished_hours = 0      # drop finished agents after N hours (0 = never)
 
 [worktrees]
 stale_days = 3               # unattended, unmerged work is "stale" after N days
+pull_requests = true         # show each branch's open PR (needs the `gh` CLI)
 ```
 
 ```toml

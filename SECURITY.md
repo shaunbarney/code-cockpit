@@ -28,11 +28,12 @@ notes unless you'd rather not be.
 `code-cockpit` is a **read-only** local tool, and that is the security model:
 
 - It reads local files (`~/.claude`, `~/.codex`, `~/.grok`, your repo) and runs
-  standard CLIs (`git`, `docker`, `lsof`, `claude agents --json`, `ps`).
+  standard CLIs (`git`, `docker`, `lsof`, `claude agents --json`, `ps`, `gh`).
 - It never kills an agent, stops a container, or changes your branches.
-- It has no daemon, no telemetry, and no network access for its core. The one
-  network call is an optional, best-effort price-table refresh for the Cost
-  widget, which falls back to a vendored table.
+- It has no daemon and no telemetry. It goes to the network only for: `git fetch`
+  on your repo; `gh pr list` for the PR column (read-only, off with
+  `[worktrees] pull_requests = false`); and an optional price-table refresh for
+  the Cost widget, which falls back to a vendored table.
 
 Things we'd treat as vulnerabilities include: a way to make it write, delete or
 execute something it shouldn't, command injection through data it reads (agent

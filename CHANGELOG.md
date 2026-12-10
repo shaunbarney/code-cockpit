@@ -11,6 +11,10 @@ No release has been cut since 0.1.1; this is everything on `main`.
 
 ### Added
 
+- **PR column in Worktrees**: shows whether each branch's open pull request is
+  `ready` to merge, or what's in the way (`checks`, `failing`, `conflicts`,
+  `changes`, `review`, `draft`, `unpushed`), with a count in the title. Needs `gh`;
+  switch off with `[worktrees] pull_requests = false`.
 - **`/` search**, vim-style: jumps as you type, highlights every match, `n` / `N`
   walk them, `Esc` cancels. Searches all dashboard tables at once, or the open
   job timeline, diff, log or file list.

@@ -14,6 +14,7 @@ use crate::app::{App, DashboardData};
 use crate::collect::git::Worktree;
 use crate::collect::jobs::{Job, JobKind, Tool};
 use crate::collect::link::{link, LinkCfg};
+use crate::collect::prs::{Pr, PrState};
 use crate::config::Config;
 use crate::theme::Theme;
 
@@ -38,7 +39,7 @@ pub fn data(now: i64) -> (Vec<Job>, Vec<Worktree>) {
     let claude_wt = |n: &str| format!("{ROOT}/.claude/worktrees/{n}");
     let mut merged = wt(&claude_wt("docs-refresh"), "docs/refresh", 2, 0, 7_200, now);
     merged.landed = true;
-    let wts = vec![
+    let mut wts = vec![
         wt(
             &claude_wt("auth-refactor"),
             "feat/auth-refactor",
@@ -97,6 +98,18 @@ pub fn data(now: i64) -> (Vec<Job>, Vec<Worktree>) {
             now,
         ),
     ];
+
+    // Open pull requests, one in each state worth showing.
+    for (branch, number, state) in [
+        ("feat/auth-refactor", 212, PrState::Running),
+        ("codex/search-pagination", 215, PrState::Unpushed),
+        ("spike/graphql", 209, PrState::Ready),
+        ("chore/legacy-export", 187, PrState::Failing),
+    ] {
+        if let Some(w) = wts.iter_mut().find(|w| w.branch == branch) {
+            w.pr = Some(Pr { number, state });
+        }
+    }
 
     let job = |name: &str, tool: Tool, model: &str, state: &str, started: i64, active: i64| Job {
         id: format!("demo-{name}"),

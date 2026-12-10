@@ -10,6 +10,7 @@ use ratatui::widgets::{
 use ratatui::Frame;
 
 use crate::collect::git::{RowKind, Stage, Worktree};
+use crate::collect::prs::{Pr, PrState};
 use crate::theme::Theme;
 use crate::util::{ago, ellipsize};
 
@@ -19,6 +20,7 @@ enum Tier {
     /// `● Worktree Stage Agent Active`
     Narrow,
     /// Adds `Created in` (which tool made it) and `Ahead Dirty`.
+    /// (With a PR column showing, `Ahead Dirty` wait for `Mid`.)
     Small,
     /// Adds `Committed Uncommitted`.
     Mid,
@@ -46,12 +48,42 @@ fn churn(pair: (u32, u32), show: bool, theme: &Theme) -> Span<'static> {
     )
 }
 
+/// `#57 ready` in the colour of what it needs, or a dim em-dash.
+fn pr_span(pr: Option<&Pr>, theme: &Theme) -> Span<'static> {
+    let Some(pr) = pr else {
+        return Span::styled("—", theme.dim_style());
+    };
+    let style = Style::new().fg(theme.pr(pr.state));
+    Span::styled(
+        format!("#{} {}", pr.number, pr.state.label()),
+        if pr.state == PrState::Ready {
+            style.add_modifier(Modifier::BOLD)
+        } else {
+            style
+        },
+    )
+}
+
 /// `" Worktrees · 1 needs you · 3 working · 3 stale · 1 merged "`.
 fn title(rows: &[Worktree], theme: &Theme, hidden: usize) -> Line<'static> {
     let mut spans = vec![Span::styled(
         " Worktrees ",
         Style::new().add_modifier(Modifier::BOLD),
     )];
+    // First, so it survives a narrow title bar.
+    let ready = rows
+        .iter()
+        .filter(|r| r.pr.as_ref().is_some_and(|p| p.state == PrState::Ready))
+        .count();
+    if ready > 0 {
+        spans.push(Span::styled("· ", theme.dim_style()));
+        spans.push(Span::styled(
+            format!("{ready} ready to merge "),
+            Style::new()
+                .fg(theme.pr(PrState::Ready))
+                .add_modifier(Modifier::BOLD),
+        ));
+    }
     let stages = [
         Stage::NeedsYou,
         Stage::Working,
@@ -94,6 +126,9 @@ fn agent_text(r: &Worktree) -> String {
         [first, rest @ ..] => format!("{} +{}", first.name, rest.len()),
     }
 }
+
+/// Width of the PR column (`#1234 unpushed`).
+const PR: u16 = 14;
 
 /// Render the Worktrees table into `area`. `now` is epoch seconds; `loaded`
 /// is false until the first git scan has been published.
@@ -142,8 +177,14 @@ pub fn render(
         return;
     }
 
+    // The PR column only appears when some branch has an open PR.
+    let has_pr = rows.iter().any(|r| r.pr.is_some());
     // Borders plus a column of padding on each side.
     let t = tier(area.width.saturating_sub(4));
+    // At `Small` there isn't room for both PR and the Ahead / Dirty counts.
+    let counts = t >= Tier::Mid || (t == Tier::Small && !has_pr);
+    // `Branch` needs the PR column's width on top of the usual Wide minimum.
+    let branch_col = t == Tier::Wide && (!has_pr || area.width.saturating_sub(4) >= 144 + PR + 2);
     let agent_cap = if t == Tier::Narrow { 14 } else { 20 };
     let agent_w = rows
         .iter()
@@ -172,20 +213,23 @@ pub fn render(
         widths.push(c);
         header.push(h);
     };
-    if t == Tier::Wide {
+    if branch_col {
         col(Constraint::Length(name_w), "Worktree");
     } else {
         col(Constraint::Fill(1), "Worktree");
     }
     col(Constraint::Length(STAGE), "Stage");
+    if has_pr {
+        col(Constraint::Length(PR), "PR");
+    }
     col(Constraint::Length(agent_w), "Agent");
     if t >= Tier::Small {
         col(Constraint::Length(CREATED), "Created in");
     }
-    if t == Tier::Wide {
+    if branch_col {
         col(Constraint::Fill(1), "Branch");
     }
-    if t >= Tier::Small {
+    if counts {
         col(Constraint::Length(NUM), "Ahead");
         col(Constraint::Length(NUM), "Dirty");
     }
@@ -233,7 +277,7 @@ pub fn render(
             let mut cells = vec![
                 Cell::from(Span::styled("●", Style::new().fg(color))),
                 Cell::from(Span::styled(
-                    if t == Tier::Wide {
+                    if branch_col {
                         ellipsize(&r.name, name_w as usize)
                     } else {
                         r.name.clone()
@@ -241,11 +285,14 @@ pub fn render(
                     name_style,
                 )),
                 Cell::from(Span::styled(r.stage.label(), Style::new().fg(color))),
-                Cell::from(Span::styled(
-                    ellipsize(&agent_text(r), agent_w as usize),
-                    agent_style,
-                )),
             ];
+            if has_pr {
+                cells.push(Cell::from(pr_span(r.pr.as_ref(), theme)));
+            }
+            cells.push(Cell::from(Span::styled(
+                ellipsize(&agent_text(r), agent_w as usize),
+                agent_style,
+            )));
             if t >= Tier::Small {
                 cells.push(Cell::from(if r.created_in.is_empty() {
                     Span::styled("—", theme.dim_style())
@@ -266,7 +313,7 @@ pub fn render(
                     )
                 }));
             }
-            if t == Tier::Wide {
+            if branch_col {
                 cells.push(Cell::from(Span::styled(
                     ellipsize(&r.branch, branch_w),
                     theme.dim_style(),
@@ -275,7 +322,7 @@ pub fn render(
             // Main / outside-checkout rows carry no git counts.
             let counted = r.kind == RowKind::Worktree;
             let dash = || Cell::from(Span::styled("—", theme.dim_style()));
-            if t >= Tier::Small {
+            if counts {
                 if counted {
                     cells.push(Cell::from(count(r.ahead, Style::new())));
                     cells.push(Cell::from(count(r.dirty, Style::new().fg(theme.warn))));
@@ -351,6 +398,30 @@ mod tests {
                 .collect(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn open_prs_get_a_column_and_a_ready_count_even_when_narrow() {
+        let mut done = wt("done", Stage::Review, &[]);
+        done.pr = Some(Pr {
+            number: 57,
+            state: PrState::Ready,
+        });
+        let mut broken = wt("broken", Stage::Review, &[]);
+        broken.pr = Some(Pr {
+            number: 58,
+            state: PrState::Failing,
+        });
+        let rows = [done, broken, wt("none", Stage::Parked, &[])];
+        for width in [70, 100, 130, 180] {
+            let s = draw(&rows, width, 1_000);
+            assert!(s.contains("#57 ready"), "width {width}:\n{s}");
+            assert!(s.contains("#58 failing"), "width {width}:\n{s}");
+            assert!(s.contains("1 ready to merge"), "width {width}:\n{s}");
+        }
+        // No open PRs anywhere: no empty column.
+        let s = draw(&[wt("none", Stage::Parked, &[])], 130, 1_000);
+        assert!(!s.contains(" PR "), "{s}");
     }
 
     #[test]
