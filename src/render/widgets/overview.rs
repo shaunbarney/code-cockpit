@@ -1,8 +1,8 @@
 //! The Overview widget: one table of agents, worktrees, branches and PRs,
 //! grouped by what each needs from you. Rows come from `collect::overview`.
 //!
-//! Drawn line by line rather than with `Table` so the group headings can span
-//! the full width.
+//! Drawn line by line rather than with `Table` so the group headings aren't
+//! squeezed into a column.
 
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
@@ -43,7 +43,7 @@ fn columns(w: usize, items: &[Item]) -> (Vec<(Col, usize)>, usize) {
             .unwrap_or(lo)
             .clamp(lo, hi)
     };
-    let agent = longest(|i| &i.agent, 5, if compact { 18 } else { 22 });
+    let agent = longest(|i| &i.agent, 8, if compact { 18 } else { 22 });
     let mut cols = vec![
         (Col::Badge, 1),
         (Col::Agent, agent),
@@ -120,16 +120,17 @@ fn cell(i: &Item, col: Col, width: usize, theme: &Theme, now: i64) -> (String, S
     let over = i.lane == Lane::Finished;
     let dim = theme.dim_style();
     let quiet = |s: Style| if over { dim } else { s };
-    let dash = || ("—".to_string(), dim);
+    // "Nothing here" is a faint dot, so it doesn't compete with real values.
+    let none = || ("·".to_string(), Style::new().fg(theme.faint));
     match col {
         Col::Badge => match i.tool {
             Some(t) => {
                 let (g, c) = theme.tool_badge(t);
                 (g.to_string(), quiet(Style::new().fg(c)))
             }
-            None => ("○".to_string(), dim),
+            None => ("○".to_string(), Style::new().fg(theme.faint)),
         },
-        Col::Agent if i.agent.is_empty() => dash(),
+        Col::Agent if i.agent.is_empty() => ("no agent".to_string(), Style::new().fg(theme.faint)),
         Col::Agent => (
             i.agent.clone(),
             quiet(Style::new().add_modifier(Modifier::BOLD)),
@@ -145,7 +146,7 @@ fn cell(i: &Item, col: Col, width: usize, theme: &Theme, now: i64) -> (String, S
         Col::Worktree if i.worktree.is_empty() => ("not checked out".to_string(), dim),
         Col::Worktree if i.gone => (i.worktree.clone(), dim.add_modifier(Modifier::CROSSED_OUT)),
         Col::Worktree => (i.worktree.clone(), quiet(Style::new())),
-        Col::Branch if i.branch.is_empty() => dash(),
+        Col::Branch if i.branch.is_empty() => none(),
         Col::Branch => (i.branch.clone(), dim),
         Col::Pr => match (&i.pr, &i.linked_pr) {
             (Some(p), _) => {
@@ -160,9 +161,9 @@ fn cell(i: &Item, col: Col, width: usize, theme: &Theme, now: i64) -> (String, S
                 )
             }
             (None, Some(n)) => (n.clone(), dim),
-            (None, None) => dash(),
+            (None, None) => none(),
         },
-        Col::CreatedIn if i.created_in.is_empty() => dash(),
+        Col::CreatedIn if i.created_in.is_empty() => none(),
         Col::CreatedIn => {
             let g = glyph_for(&i.created_in);
             let text = if width < 10 {
@@ -175,7 +176,7 @@ fn cell(i: &Item, col: Col, width: usize, theme: &Theme, now: i64) -> (String, S
                 quiet(Style::new().fg(theme.created_in(&i.created_in))),
             )
         }
-        Col::Model if i.model.is_empty() => dash(),
+        Col::Model if i.model.is_empty() => none(),
         Col::Model => (i.model.clone(), quiet(Style::new())),
         Col::Changes => match i.changes {
             Some((ahead, dirty)) if ahead > 0 || dirty > 0 => {
@@ -193,8 +194,9 @@ fn cell(i: &Item, col: Col, width: usize, theme: &Theme, now: i64) -> (String, S
                 };
                 (parts.join(" "), quiet(style))
             }
-            _ => dash(),
+            _ => none(),
         },
+        Col::Active if i.active.is_none() => none(),
         Col::Active => {
             let fresh = i.active.is_some_and(|t| now - t <= 120);
             let text = ago(now, i.active);
@@ -239,6 +241,23 @@ fn row_line(
     Line::from(spans)
 }
 
+/// Columns kept clear at the left of each row for the selection marker.
+const MARGIN: usize = 2;
+
+/// `● Needs you  2   an agent is waiting on your answer`.
+fn heading(lane: Lane, total: usize, theme: &Theme) -> Line<'static> {
+    let color = lane_color(lane, theme);
+    Line::from(vec![
+        Span::styled("● ", Style::new().fg(color)),
+        Span::styled(
+            lane.label(),
+            Style::new().fg(color).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(format!("  {total}"), theme.dim_style()),
+        Span::styled(format!("   {}", lane.hint()), Style::new().fg(theme.faint)),
+    ])
+}
+
 /// `" Overview · 9 agents · 12 worktrees · 3 open PRs "`.
 fn title(items: &[Item], theme: &Theme, hidden: usize) -> Line<'static> {
     let agents = items.iter().filter(|i| i.job.is_some()).count();
@@ -247,18 +266,15 @@ fn title(items: &[Item], theme: &Theme, hidden: usize) -> Line<'static> {
     trees.dedup();
     let prs = items.iter().filter(|i| i.pr.is_some()).count();
     let count = |n: usize, one: &str| format!("{n} {one}{} ", if n == 1 { "" } else { "s" });
-    let sep = || Span::styled("· ", theme.dim_style());
-    let mut spans = vec![Span::styled(
-        " Overview ",
-        Style::new().add_modifier(Modifier::BOLD),
-    )];
+    let sep = || Span::styled("· ", Style::new().fg(theme.faint));
+    let mut spans = vec![Span::styled(" Overview ", theme.title())];
     for (n, what) in [
         (agents, "agent"),
         (trees.len(), "worktree"),
         (prs, "open PR"),
     ] {
         spans.push(sep());
-        spans.push(Span::raw(count(n, what)));
+        spans.push(Span::styled(count(n, what), theme.dim_style()));
     }
     if hidden > 0 {
         spans.push(sep());
@@ -278,7 +294,6 @@ pub fn render(
     area: Rect,
     items: &[Item],
     theme: &Theme,
-    focused: bool,
     state: &mut TableState,
     now: i64,
     loaded: bool,
@@ -286,11 +301,8 @@ pub fn render(
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .border_style(if focused {
-            Style::new().fg(theme.focus_border)
-        } else {
-            theme.dim_style()
-        })
+        // It's the only widget on screen: a loud focus border adds nothing.
+        .border_style(Style::new().fg(theme.border))
         .padding(Padding::horizontal(1));
     let inner = block.inner(area);
     if items.is_empty() {
@@ -309,8 +321,9 @@ pub fn render(
     let selected = state.selected().unwrap_or(0).min(items.len() - 1);
     state.select(Some(selected));
 
-    let w = inner.width as usize;
+    let w = (inner.width as usize).saturating_sub(MARGIN);
     let (cols, gap) = columns(w, items);
+    let margin = |line: &mut Line<'static>, marker: Span<'static>| line.spans.insert(0, marker);
 
     // Headings and rows, each tagged with the item it shows.
     let mut lines: Vec<(Line, Option<usize>)> = Vec::new();
@@ -319,22 +332,9 @@ pub fn render(
         if lane != Some(i.lane) {
             lane = Some(i.lane);
             let total = items.iter().filter(|x| x.lane == i.lane).count();
-            let name = format!("{} {total}", i.lane.label());
-            let hint = format!("  {}  ", i.lane.hint());
-            let used = name.chars().count() + hint.chars().count();
-            lines.push((
-                Line::from(vec![
-                    Span::styled(
-                        name,
-                        Style::new()
-                            .fg(lane_color(i.lane, theme))
-                            .add_modifier(Modifier::BOLD),
-                    ),
-                    Span::styled(hint, theme.dim_style()),
-                    Span::styled("─".repeat(w.saturating_sub(used)), theme.dim_style()),
-                ]),
-                None,
-            ));
+            // A blank line sets each group apart.
+            lines.push((Line::default(), None));
+            lines.push((heading(i.lane, total, theme), None));
         }
         let cells = cols
             .iter()
@@ -344,11 +344,14 @@ pub fn render(
         if n == selected {
             // Muted text needs a lift on the tinted bar.
             for span in &mut line.spans {
-                if span.style.fg == Some(theme.dim) {
+                if matches!(span.style.fg, Some(c) if c == theme.dim || c == theme.faint) {
                     span.style.fg = Some(theme.dim_selected);
                 }
             }
+            margin(&mut line, Span::styled("▌ ", Style::new().fg(theme.accent)));
             line = line.style(theme.selection());
+        } else {
+            margin(&mut line, Span::raw("  "));
         }
         lines.push((line, Some(n)));
     }
@@ -382,9 +385,11 @@ pub fn render(
     }
     let head = cols
         .iter()
-        .map(|&(c, width)| (header(c, width).to_string(), theme.header()))
+        .map(|&(c, width)| (header(c, width).to_string(), theme.dim_style()))
         .collect();
-    let mut shown = vec![row_line(head, &cols, gap, w)];
+    let mut head = row_line(head, &cols, gap, w);
+    margin(&mut head, Span::raw("  "));
+    let mut shown = vec![head];
     let mut hits = Vec::new();
     for (row, (line, item)) in lines.into_iter().skip(offset).take(view).enumerate() {
         if let Some(n) = item {
@@ -440,7 +445,7 @@ mod tests {
         let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
         let theme = Theme::default();
         let mut hits = Vec::new();
-        term.draw(|f| hits = render(f, f.area(), items, &theme, true, state, 1_000, true))
+        term.draw(|f| hits = render(f, f.area(), items, &theme, state, 1_000, true))
             .unwrap();
         let buf = term.backend().buffer();
         let text = (0..buf.area.height)
@@ -462,8 +467,8 @@ mod tests {
             for part in ["review", "auth-refac", "feat/auth", "#57 ready", "1m"] {
                 assert!(row.contains(part), "width {width}, {part:?}:\n{s}");
             }
-            assert!(s.contains("READY TO MERGE 1"), "{s}");
-            assert!(s.contains("UNATTENDED 1"), "{s}");
+            assert!(s.contains("● Ready to merge  1"), "{s}");
+            assert!(s.contains("● Unattended  1"), "{s}");
         }
         let (wide, _) = draw(&items(), 200, 12, &mut TableState::default());
         assert!(wide.contains("✻ Claude Code") && wide.contains("opus 5.5"));

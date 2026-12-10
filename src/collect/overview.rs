@@ -24,13 +24,13 @@ pub enum Lane {
 impl Lane {
     pub fn label(self) -> &'static str {
         match self {
-            Lane::NeedsYou => "NEEDS YOU",
-            Lane::Ready => "READY TO MERGE",
-            Lane::Working => "WORKING",
-            Lane::PrOpen => "PR OPEN, NOT READY",
-            Lane::Review => "TO REVIEW",
-            Lane::Unattended => "UNATTENDED",
-            Lane::Finished => "FINISHED",
+            Lane::NeedsYou => "Needs you",
+            Lane::Ready => "Ready to merge",
+            Lane::Working => "Working",
+            Lane::PrOpen => "PR open, not ready",
+            Lane::Review => "To review",
+            Lane::Unattended => "Unattended",
+            Lane::Finished => "Finished",
         }
     }
     /// What the group means, shown beside its name.

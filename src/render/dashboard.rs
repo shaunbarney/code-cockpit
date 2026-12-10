@@ -445,7 +445,6 @@ fn draw_content(f: &mut Frame, app: &mut App) {
                     *rect,
                     &items,
                     &theme,
-                    focused,
                     &mut st.table,
                     now,
                     wts_loaded,

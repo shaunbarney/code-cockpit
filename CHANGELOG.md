@@ -37,6 +37,9 @@ No release has been cut since 0.1.1; this is everything on `main`.
 
 ### Changed
 
+- A calmer look: Overview groups have sentence-case headings with space between
+  them instead of capitals and full-width rules, empty cells are a faint `·`, the
+  selected row has a marker, and the colours are softer throughout.
 - **↑/↓ move the row selection** in the focused table on the dashboard (as the
   footer always said), and only cross to the neighbouring widget at the first or
   last row. Before, they jumped between widgets, so you couldn't scroll a list

@@ -13,6 +13,10 @@ pub struct Theme {
     /// The terminal's default foreground.
     pub fg: Color,
     pub focus_border: Color,
+    /// A frame that only needs to be there, not to be looked at.
+    pub border: Color,
+    /// Placeholders for "nothing here".
+    pub faint: Color,
     /// Brand-ish colours for each agent tool's badge.
     pub claude: Color,
     pub codex: Color,
@@ -21,16 +25,19 @@ pub struct Theme {
 impl Default for Theme {
     fn default() -> Self {
         Theme {
-            accent: Color::Rgb(0x7C, 0x5C, 0xFF),
-            ok: Color::Green,
-            warn: Color::Yellow,
-            err: Color::Red,
+            // Softened hues: still unmistakable, easy to look at all day.
+            accent: Color::Rgb(0xA6, 0x97, 0xF2),
+            ok: Color::Rgb(0x93, 0xCE, 0x8F),
+            warn: Color::Rgb(0xE8, 0xC4, 0x7C),
+            err: Color::Rgb(0xE6, 0x8C, 0x8C),
             // A fixed mid grey: many terminals draw "dark grey" so faintly
             // that it can't be read.
             dim: Color::Rgb(0x92, 0x97, 0xA8),
             dim_selected: Color::Rgb(0xBD, 0xC1, 0xCF),
             fg: Color::Reset,
-            focus_border: Color::Rgb(0x7C, 0x5C, 0xFF),
+            focus_border: Color::Rgb(0xA6, 0x97, 0xF2),
+            border: Color::Rgb(0x47, 0x4B, 0x61),
+            faint: Color::Rgb(0x66, 0x6A, 0x7E),
             // Claude's clay, a cool blue for Codex, silver for Grok.
             claude: Color::Rgb(0xD9, 0x77, 0x57),
             codex: Color::Rgb(0x6C, 0xB6, 0xFF),
@@ -128,6 +135,6 @@ mod tests {
         let t = Theme::default();
         assert_ne!(t.ok, t.err);
         assert_ne!(t.warn, t.err);
-        assert_eq!(t.accent, Color::Rgb(0x7C, 0x5C, 0xFF));
+        assert_eq!(t.accent, Color::Rgb(0xA6, 0x97, 0xF2));
     }
 }
