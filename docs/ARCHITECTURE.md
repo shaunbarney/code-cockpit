@@ -82,6 +82,22 @@ Stacked tables are sized by their row counts (`place_stacked`), and a `↓ N mor
 marker shows when rows are cut off. Each table widget chooses its columns from its
 own width (e.g. the Jobs table drops PR, then Model, as it narrows).
 
+## Where each widget gets its data
+
+All local and best-effort: a missing tool or file just means an empty widget.
+
+| Widget | Source |
+|--------|--------|
+| Jobs, Overview | Agent session files and CLIs; see [AGENTS.md](AGENTS.md) |
+| Worktrees | `git` in the current repo; open PRs from `gh pr list` |
+| Cost | `~/.claude/projects/**/*.jsonl`, scanned incrementally; a vendored price table, refreshed from LiteLLM |
+| Rate | Output tokens from those transcripts; prompt times from `~/.claude/history.jsonl` |
+| Code | `tokei` over `git ls-files` (tracked files only) |
+| Docker | `docker ps`, `docker stats`, `docker logs` |
+| Ports | Config, then `docker-compose` / `Dockerfile` ports, then `lsof`, each with a TCP check |
+| Tools | `tool_use` blocks in the transcripts, deduplicated by message id |
+| Skills | `SKILL.md` files in `~/.claude/skills`, the repo and plugins; use counted from transcripts |
+
 ## Conventions that matter
 
 - **Colours live in `theme.rs`.** Widgets take a `&Theme`; never hardcode a colour.
